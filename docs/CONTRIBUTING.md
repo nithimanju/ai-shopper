@@ -4,7 +4,7 @@
 
 | Change | Update | Format |
 |---|---|---|
-| Nodes, edges, state, contract, tools, stack versions | `ARCHITECTURE.md` | Current design only, no history. Keep Mermaid diagrams in sync with `agent/graph.py`. Add or close rows in the risk table |
+| Nodes, edges, state, contract, tools, stack versions | `ARCHITECTURE.md` | Current design only, no history. Keep Mermaid diagrams in sync with `agent/graph/graph.py`. Add or close rows in the risk table |
 | Any design choice; any time the human overrides or changes an AI proposal | `DECISIONS.md` | New entry (template below). Never delete entries; mark `Superseded by D-NN`. Add AI mistakes to "AI mistakes caught" |
 | Setup or run commands | `README.md` | ≤ 5 commands from clone to evals |
 | Something cut or deferred | `SKIPPED.md` | What, why, what it would take |

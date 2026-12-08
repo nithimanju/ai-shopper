@@ -6,8 +6,8 @@ import pytest
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from pydantic import BaseModel
 
-from agent import llm
-from agent.contract import PlanUpdate
+from agent.llm import llm
+from agent.schemas import PlanUpdate
 from agent.settings import Config
 
 KEYS = {"ANTHROPIC_API_KEY": "sk-test", "GOOGLE_API_KEY": "g-test"}

@@ -1,4 +1,4 @@
-"""agent.contract: RunRequest is the single source of truth; only code moves money-related fields."""
+"""agent.contract + agent.schemas: RunRequest is the single source of truth; only code moves money-related fields."""
 
 import json
 
@@ -6,34 +6,35 @@ import pytest
 from pydantic import ValidationError
 
 from agent import contract as c
+from agent import schemas as s
 
 PROFILE = {"name": "Asha", "phone": "9000000001"}
 SHOP = "http://127.0.0.1:5050"
 MESSAGE = "get me a litre of milk please"
 
 
-def plan_update(**overrides) -> c.PlanUpdate:
+def plan_update(**overrides) -> s.PlanUpdate:
     fields = {
         "reasoning": "\"get me\" asks to obtain an item, so buy.",
         "intent": "buy",
         "items": [{"name": "milk", "qty": 1, "uom": "L"}],
     }
-    return c.PlanUpdate.model_validate({**fields, **overrides})
+    return s.PlanUpdate.model_validate({**fields, **overrides})
 
 
-def buy_run() -> c.RunRequest:
+def buy_run() -> s.RunRequest:
     return c.new_run_request(plan_update(), PROFILE, SHOP, MESSAGE)
 
 
-def at_summary(run: c.RunRequest, total=93, fingerprint="fp-93") -> c.RunRequest:
-    checkout = c.Checkout(lines=[{"name": "Toned Milk 1 L", "qty": 1, "line_total_inr": total - 25}],
+def at_summary(run: s.RunRequest, total=93, fingerprint="fp-93") -> s.RunRequest:
+    checkout = s.Checkout(lines=[{"name": "Toned Milk 1 L", "qty": 1, "line_total_inr": total - 25}],
                           delivery_inr=25, total_inr=total, fingerprint=fingerprint)
     return run.model_copy(update={"checkout": checkout, "status": "at_summary"})
 
 
-def approved(run: c.RunRequest, amount=93, fingerprint="fp-93") -> c.RunRequest:
-    approval = c.Approval(amount_inr=amount, fingerprint=fingerprint, reply_text="go ahead")
-    return c.RunRequest.model_validate({**run.model_dump(), "approval": approval.model_dump(), "payment_status": "approved"})
+def approved(run: s.RunRequest, amount=93, fingerprint="fp-93") -> s.RunRequest:
+    approval = s.Approval(amount_inr=amount, fingerprint=fingerprint, reply_text="go ahead")
+    return s.RunRequest.model_validate({**run.model_dump(), "approval": approval.model_dump(), "payment_status": "approved"})
 
 
 # --- new_run_request -------------------------------------------------------
@@ -48,7 +49,7 @@ def test_buy_starts_ready_and_lookup_starts_not_allowed():
 
 def test_user_details_come_from_profile_and_thread_id_is_stable():
     run = buy_run()
-    assert run.request.user == c.User(name="Asha", phone="9000000001")
+    assert run.request.user == s.User(name="Asha", phone="9000000001")
     assert run.request.store.base_url == SHOP
     again = c.new_run_request(plan_update(), PROFILE, SHOP + "/", "get me  a litre of milk please")
     assert run.request.thread_id == again.request.thread_id     # same user + store + message
@@ -68,7 +69,7 @@ def test_planner_decision_on_total_is_ignored():
 def test_request_is_immutable():
     run = buy_run()
     with pytest.raises(ValidationError):
-        run.request.user = c.User(name="Mallory", phone="1")
+        run.request.user = s.User(name="Mallory", phone="1")
     with pytest.raises(ValidationError):
         run.request.limits.max_otps = 9
 
@@ -87,12 +88,12 @@ def test_lookup_cannot_hold_a_payment_status():
     with pytest.raises(ValidationError):
         run.payment_status = "approved"
     with pytest.raises(ValidationError):
-        c.RunRequest.model_validate({**run.model_dump(), "payment_status": "ready"})
+        s.RunRequest.model_validate({**run.model_dump(), "payment_status": "ready"})
 
 
 def test_approved_requires_an_approval():
     with pytest.raises(ValidationError):
-        c.RunRequest.model_validate({**buy_run().model_dump(), "payment_status": "approved"})
+        s.RunRequest.model_validate({**buy_run().model_dump(), "payment_status": "approved"})
 
 
 # --- apply_plan_update ------------------------------------------------------
@@ -176,8 +177,8 @@ def test_run_round_trips_and_state_has_no_pydantic_objects():
     dumped = run.model_dump()
     state = {"message": MESSAGE, "run": dumped, "reply": None, "said": [], "decision_trail": []}
     assert _only_builtins(state)
-    assert c.RunRequest.model_validate(dumped) == run
-    assert c.RunRequest.model_validate(json.loads(run.model_dump_json())) == run   # JSON turns int keys into str
+    assert s.RunRequest.model_validate(dumped) == run
+    assert s.RunRequest.model_validate(json.loads(run.model_dump_json())) == run   # JSON turns int keys into str
 
     from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
     serde = JsonPlusSerializer()

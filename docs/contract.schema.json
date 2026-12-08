@@ -62,6 +62,7 @@
         }
       },
       "additionalProperties": false,
+      "description": "Returned by the planner and the reply classifier (same format).",
       "properties": {
         "reasoning": {
           "description": "Written first; quotes the deciding words.",
@@ -295,31 +296,33 @@
           "additionalProperties": false,
           "properties": {
             "max_runner_steps": {
-              "default": 40,
               "title": "Max Runner Steps",
               "type": "integer"
             },
             "max_otps": {
-              "default": 2,
               "title": "Max Otps",
               "type": "integer"
             },
             "max_pay_attempts": {
-              "default": 4,
               "title": "Max Pay Attempts",
               "type": "integer"
             },
             "max_plan_changes": {
-              "default": 2,
               "title": "Max Plan Changes",
               "type": "integer"
             },
             "wall_clock_s": {
-              "default": 480,
               "title": "Wall Clock S",
               "type": "integer"
             }
           },
+          "required": [
+            "max_runner_steps",
+            "max_otps",
+            "max_pay_attempts",
+            "max_plan_changes",
+            "wall_clock_s"
+          ],
           "title": "Limits",
           "type": "object"
         },

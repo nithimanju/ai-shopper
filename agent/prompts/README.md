@@ -1,6 +1,6 @@
 # Prompts
 
-One file per LLM call. Loaded by `load_prompt(name)` in `agent/llm.py` into a LangChain `ChatPromptTemplate` (f-string format).
+One file per LLM call. Loaded by `load_prompt(name)` in `agent/llm/llm.py` into a LangChain `ChatPromptTemplate` (f-string format).
 
 ## File format
 

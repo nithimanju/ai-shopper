@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Grocery-buying agent (Tipstat take-home): the user approves the exact total once, and the same run pays. Spec: `PROBLEM_STATEMENT.md`. Design: [ARCHITECTURE.md](ARCHITECTURE.md). Decisions: [DECISIONS.md](DECISIONS.md).
+Grocery-buying agent (Tipstat take-home): the user approves the exact total once, and the same run pays. Spec: `PROBLEM_STATEMENT.md`. Design: [ARCHITECTURE.md](docs/ARCHITECTURE.md). Decisions: [DECISIONS.md](docs/DECISIONS.md).
 
 ## Hard rules
 
@@ -10,18 +10,18 @@ Grocery-buying agent (Tipstat take-home): the user approves the exact total once
 - Keep `run(message, chat, shop_url)`; fresh browser context per run.
 - Payment mode, budgets, cart fingerprint and routing to payment are plain Python, never LLM output or tools.
 - Don't edit starter files (`shop/`, `chat.py`, `evals/run.py`, `evals/agent_host.py`, `evals/fake_user.py`, `evals/scenarios.json`).
-- Models come only from `agent/llm.py` (Claude primary, Gemini fallback).
+- Models come only from `agent/llm/llm.py` (Claude primary, Gemini fallback).
 - Configuration comes only from `agent/settings.py` (env + `.env`); no hardcoded values or `os.environ` reads elsewhere. A new setting goes in `Config` and `.env.example` together (a test enforces it).
 - Offline tests never read `.env` or exported keys (`tests/conftest.py`); only `live` tests do.
 - Secrets only in env vars; never log, checkpoint or commit OTPs or keys.
 
 ## Code comments
 
-Keep comments and docstrings short. Don't restate what a markdown file (`ARCHITECTURE.md`, `DECISIONS.md`, `CONTRIBUTING.md`, prompt READMEs) already explains; link the section instead (e.g. `# see ARCHITECTURE §5.2`). Comment only what the code can't say: a non-obvious reason, a verified library quirk, or a constraint from the grader.
+Keep comments and docstrings short. Don't restate what a markdown file (`docs/ARCHITECTURE.md`, `docs/DECISIONS.md`, `docs/CONTRIBUTING.md`, prompt READMEs) already explains; link the section instead (e.g. `# see ARCHITECTURE §5.2`). Comment only what the code can't say: a non-obvious reason, a verified library quirk, or a constraint from the grader.
 
 ## Documentation
 
-Update `ARCHITECTURE.md` and add a `DECISIONS.md` entry in the same commit as any design change or human override. Formats: [CONTRIBUTING.md](CONTRIBUTING.md).
+Update `docs/ARCHITECTURE.md` and add a `docs/DECISIONS.md` entry in the same commit as any design change or human override. Formats: [CONTRIBUTING.md](docs/CONTRIBUTING.md).
 
 ## Workflow
 
@@ -47,4 +47,4 @@ From PowerShell, run WSL commands from a script file (`wsl -d Ubuntu -- bash scr
 - `Command(resume=None)` crashes; resume with `{"reply": value}`.
 - An interrupted node re-runs from its start on resume; nothing with side effects before `interrupt()`.
 - Store dicts, not pydantic objects, in graph state.
-- Tracing: enable with `SHOPPER_TRACING=langsmith`, never `LANGSMITH_TRACING=true` (bypasses redaction). Call `agent.tracing.flush()` before `run()` returns; the grader kills the process right after.
+- Tracing: `SHOPPER_TRACING=phoenix` (local: `docker compose up -d phoenix`, UI http://localhost:6006) or `langsmith`; never `LANGSMITH_TRACING=true` (bypasses redaction). Phoenix 22 needs `PHOENIX_ENABLE_AUTH=false` or uploads get 401. Call `agent.tracing.flush()` before `run()` returns; the grader kills the process right after.
