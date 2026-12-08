@@ -5,7 +5,7 @@ import re
 
 import pytest
 
-from agent.llm import load_prompt
+from agent.llm.llm import load_prompt
 
 VARS = {"planner": {"store_name", "message"}, "runner": {"store_name", "max_steps", "plan_json", "observation"}}
 

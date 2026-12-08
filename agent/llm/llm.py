@@ -1,4 +1,4 @@
-"""Model access — see ARCHITECTURE §12. Claude primary, Gemini fallback, prompt caching on the Claude branch."""
+"""Model access — see docs/ARCHITECTURE §12. Claude primary, Gemini fallback, prompt caching on the Claude branch."""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ log = logging.getLogger(__name__)
 
 Schema = TypeVar("Schema", bound=BaseModel)
 
-PROMPTS_DIR = Path(__file__).parent / "prompts"
+PROMPTS_DIR = Path(__file__).resolve().parents[1] / "prompts"
 _KEY_ENV: dict[Provider, str] = {"anthropic": "ANTHROPIC_API_KEY", "google": "GOOGLE_API_KEY"}
 
 
@@ -168,6 +168,7 @@ class _Chain:
 
     def __init__(self, models: Models, role: Role, build: Callable[[Provider, BaseChatModel], Any], rolling_cache: bool):
         self.models, self.role, self.rolling_cache = models, role, rolling_cache
+        self.last_provider: Provider | None = None
         self._runnables = {p: build(p, models.chat_model(p, role)) for p in models.providers()}
 
     def _call(self, provider: Provider, messages: Sequence[BaseMessage], config: Mapping[str, Any] | None) -> Any:
@@ -196,6 +197,7 @@ class _Chain:
             self.models.logger.record(provider=provider, model=self.models.config.model_for(provider, self.role),
                                       role=self.role, fallback_used=provider != primary,
                                       latency_ms=round((time.monotonic() - started) * 1000), **_usage(message))
+            self.last_provider = provider
             return result
         raise last_error  # pragma: no cover — loop always returns or raises
 

@@ -62,7 +62,9 @@ class Config(BaseModel):
     prompt_cache_ttl: Literal["5m", "1h"] = Field("5m", validation_alias=_env("SHOPPER_PROMPT_CACHE_TTL"))
 
     # --- Tracing (ARCHITECTURE §12.4)
-    tracing: Literal["off", "langsmith"] = Field("off", validation_alias=_env("SHOPPER_TRACING"))
+    tracing: Literal["off", "phoenix", "langsmith"] = Field("off", validation_alias=_env("SHOPPER_TRACING"))
+    phoenix_endpoint: str = Field("http://localhost:6006/v1/traces", validation_alias=_env("PHOENIX_COLLECTOR_ENDPOINT"))
+    phoenix_project: str = Field("ai-shopper", validation_alias=_env("PHOENIX_PROJECT_NAME"))
     langsmith_api_key: SecretStr | None = Field(None, validation_alias=_env("LANGSMITH_API_KEY"))
     langsmith_project: str = Field("ai-shopper", validation_alias=_env("LANGSMITH_PROJECT"))
 
@@ -73,7 +75,14 @@ class Config(BaseModel):
     max_plan_changes: int = Field(2, ge=0, validation_alias=_env("SHOPPER_MAX_PLAN_CHANGES"))
     wall_clock_s: int = Field(480, ge=1, validation_alias=_env("SHOPPER_WALL_CLOCK_S"))
 
+    # --- Untrusted text put into prompts (ARCHITECTURE §18, layer 2)
+    max_message_chars: int = Field(2000, ge=100, validation_alias=_env("SHOPPER_MAX_MESSAGE_CHARS"))
+
+    # --- Graph
+    recursion_limit: int = Field(150, ge=10, validation_alias=_env("SHOPPER_RECURSION_LIMIT"))
+
     # --- Store, browser, files
+    shop_url: str = Field("http://127.0.0.1:5050", validation_alias=_env("SHOPPER_SHOP_URL"))  # terminal demo only
     store_name: str | None = Field(None, validation_alias=_env("SHOPPER_STORE_NAME"))
     headless: bool = Field(True, validation_alias=_env("SHOPPER_HEADLESS"))
     runs_dir: Path = Field(Path("runs"), validation_alias=_env("SHOPPER_RUNS_DIR"))

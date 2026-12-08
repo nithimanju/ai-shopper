@@ -5,7 +5,7 @@ import uuid
 
 import pytest
 
-from agent import tracing
+from agent.utils import tracing
 
 
 def test_off_by_default():
@@ -39,6 +39,8 @@ def test_disable_auto_tracing_forces_env_off():
         ("call 9000000001 please", "call [redacted] please"),
         ("Total ₹93, order a1b2c3d4", "Total ₹93, order a1b2c3d4"),
         ("2 kg for ₹12500", "2 kg for ₹12500"),
+        ("thread 9f3a1234567b0c and run r_a91234567f", "thread 9f3a1234567b0c and run r_a91234567f"),
+        ("OTP:482913, phone +91 9000000001", "OTP:[redacted], phone +91 [redacted]"),
     ],
 )
 def test_redact_strings(raw, expected):
@@ -66,7 +68,7 @@ def test_run_config_without_tracing_has_no_callbacks():
 def test_run_config_with_tracing_uses_redacting_client():
     from langchain_core.tracers.langchain import LangChainTracer
 
-    settings = tracing.TracingSettings(True, "ai-shopper-test", "enabled")
+    settings = tracing.TracingSettings(True, "ai-shopper-test", "enabled", backend="langsmith")
     config = tracing.run_config(settings, run_id="r1", thread_id="t1")
     [tracer] = config["callbacks"]
     assert isinstance(tracer, LangChainTracer)

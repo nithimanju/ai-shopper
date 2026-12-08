@@ -39,6 +39,8 @@ New entries go at the bottom; superseded entries are never deleted — mark them
 | D-23 | 2026-12-08 | One `RunRequest` holds the run; planner and reply share `PlanUpdate`; `intent` ≠ `payment_status` | **Merged** (human design, AI conditions) |
 | D-24 | 2026-12-08 | Prompt caching on the Claude branch; LLM factory corrections for 5.5 models | Human request, AI-found corrections |
 | D-25 | 2026-12-08 | `agent/settings.py` from `.env`; no hardcoded config; tests isolated from `.env` | Human |
+| D-26 | 2026-12-08 | Local tracing with Arize Phoenix in Docker (LangSmith kept as optional cloud backend) | Human choice after AI research |
+| D-27 | 2026-12-08 | Code layout: DTOs in `agent/schemas/`, `llm/`, `utils/`, `graph/` packages; docs in `docs/` | Human |
 
 ---
 
@@ -201,7 +203,7 @@ New entries go at the bottom; superseded entries are never deleted — mark them
 
 - **AI proposed (D-07 era):** "LangSmith tracing off by default (it would send page text to a third party)"; local JSONL logs only.
 - **Human decided:** "Integrate LangSmith to this … purpose is for debugging and tracing so speeding the development, bug and understandability and visually view the trace."
-- **Decision:** `agent/tracing.py` (issue #24). Each run is one LangSmith trace showing graph nodes, LLM calls (prompt, output, reasoning, provider, tokens) and tool calls; the demo prints a clickable trace link.
+- **Decision:** `agent/utils/tracing.py` (issue #24). Each run is one LangSmith trace showing graph nodes, LLM calls (prompt, output, reasoning, provider, tokens) and tool calls; the demo prints a clickable trace link.
 - **AI conditions:**
   - opt-in (`SHOPPER_TRACING=langsmith` + `LANGSMITH_API_KEY`), so evals and graders send nothing;
   - redaction in the LangSmith client (`hide_inputs`/`hide_outputs`): OTPs, phone numbers and secret fields become `[redacted]`;
@@ -232,7 +234,7 @@ New entries go at the bottom; superseded entries are never deleted — mark them
 ## D-24 · Prompt caching + LLM factory corrections — human request, AI-found corrections
 
 - **Human decided:** plan issue #3 "with the prompt caching".
-- **Decision:** `agent/llm.py` adds Claude prompt caching (ARCHITECTURE §12.1.1): one breakpoint on the system prompt (covers tools + system), a rolling breakpoint on the runner's newest message, 5-minute TTL, markers added only on the Anthropic branch so prompts stay provider-neutral; prefix stability enforced by tests; cache tokens logged per call.
+- **Decision:** `agent/llm/llm.py` adds Claude prompt caching (ARCHITECTURE §12.1.1): one breakpoint on the system prompt (covers tools + system), a rolling breakpoint on the runner's newest message, 5-minute TTL, markers added only on the Anthropic branch so prompts stay provider-neutral; prefix stability enforced by tests; cache tokens logged per call.
 - **AI-found while planning (claude-api skill + offline payload checks):** the issue's spec would have broken every Claude call on the 5.5 models — `temperature=0` and forced `tool_choice` both return 400. Fixed: no temperature on Claude; structured output through native `output_config.format`; `parallel_tool_calls=False` maps to `auto` + `disable_parallel_tool_use`. Effort fixed per role (`low` reasoning, `medium` navigator).
 - **Deviation from the issue's sketch:** fallback is a small own chain instead of LangChain `with_fallbacks`, so the breaker, the one-shot repair retry, refusal handling and per-call logging live in one tested place. Reasoning role defaults to `claude-haiku-5-5` (the cheaper planner/reply model chosen at project start), gated by the golden sets in #15.
 - **Not yet verified live:** model ids and real cache hits (`pytest -m live`; `GOOGLE_API_KEY` is not set, so Gemini ids are unverified).
@@ -244,6 +246,23 @@ New entries go at the bottom; superseded entries are never deleted — mark them
 - **Decision:** `agent/settings.py` (`pydantic-settings`): one `Config` model with every setting and its default; `Settings` reads process env > `.env` > defaults (empty values fall back to defaults; secrets as `SecretStr`); `load_settings(mapping)` for explicit overrides. `llm.py`, `tracing.py` and `contract.py` read from it. `.env.example` lists every setting; tests enforce that and that `agent/` has no direct env reads. `tests/conftest.py` disables `.env` and strips config variables for every non-live test.
 - **Verified:** full suite passes with a deliberately invalid `.env` and bad exported variables present.
 - **Follow-up (human: "do we need LLMSettings as we already bring all from settings.py?"):** removed `LLMSettings`. Role helpers (`model_for`, `effort_for`, `max_tokens_for`, `cache_control`) live on `Config`; `Models(config)` resolves the usable primary/fallback and checks keys. One config type across the project.
+
+## D-26 · Local tracing in Docker — Phoenix
+
+- **Human asked:** "make the langsmith to run as docker container so i can move the trace to local instead of using the api key".
+- **AI found (LangChain docs):** self-hosted LangSmith is "an add-on to the Enterprise plan", needs a license key, installs only on Kubernetes with Helm, and needs ≥ 16 vCPU / 64 GB — not possible here. Offered two open-source local tracers: Arize Phoenix (one container) and Langfuse (~6 containers).
+- **Human decided:** "Use Phoenix".
+- **Decision:** `docker-compose.yml` Phoenix service (pinned `version-22.2.0`, data volume, `PHOENIX_ENABLE_AUTH=false` for a local dev viewer); `SHOPPER_TRACING=phoenix` sends OpenTelemetry spans from the OpenInference LangChain instrumentor through a `RedactingSpanExporter`; runs grouped as sessions by `thread_id`; LangSmith remains selectable.
+- **AI-found while testing:** Phoenix 22 enables login by default, so uploads got 401 → auth disabled in compose; the redaction pattern masked digits inside the 64-hex `thread_id` → pattern now only masks standalone digit runs (M13).
+- **Verified:** live run from WSL stored 3 spans in one session with phone numbers redacted.
+
+---
+
+## D-27 · Code layout — human
+
+- **Human decided:** "move the DTOs into the vo or schema; "and documents like architecture.md, decision.md into the docs"; "llm folder add llm and utils folder add tracing and untrusted"; "graph folder graph".
+- **Decision:** the Python counterpart of a Java `dto` package is a package of pydantic models, named `agent/schemas/` (the usual Python/FastAPI name; `models` would clash with the LLM `Models`), split into `common`, `plan`, `page`, `run`, `result`. `agent/contract.py` keeps only the logic over them (like a service class). `agent/llm/llm.py`, `agent/utils/tracing.py`, `agent/utils/untrusted.py`, `agent/graph/graph.py`; package `__init__`s re-export public names. `ARCHITECTURE.md`, `DECISIONS.md`, `CONTRIBUTING.md` live in `docs/`; `CLAUDE.md` and `README.md` stay at the root (tools look for them there).
+- **Verified:** moves done with `git mv`; all tests pass; no broken doc links; exported JSON schema matches the code (regenerated — it was stale since D-25 removed the `Limits` defaults).
 
 ---
 
@@ -263,3 +282,4 @@ New entries go at the bottom; superseded entries are never deleted — mark them
 | M10 | Added a `goal_text` field without a consumer that needed it | Human asked "why is goal_text needed?" | Removed (D-17) |
 | M11 | Earlier designs said "no pay tool exists" but missed that generic `click` can press the shop's Pay button | Writing the runner prompt | Network block until `phase=paying` (D-19, R24) |
 | M12 | Issue #3 specified `temperature=0` and LangChain's default structured output (forced `tool_choice`) — both 400 on Claude 5.5 models | claude-api skill + offline payload inspection while planning caching | No temperature; `output_config.format`; payload tests (D-24, R29) |
+| M13 | Redaction regex masked digit runs inside ids/hashes (session id) | Phoenix session test failed | Only standalone 6+ digit runs are masked (D-26) |

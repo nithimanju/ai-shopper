@@ -99,13 +99,15 @@ flowchart TB
 
 **Lookup:** `planner → runner ⇄ tool_exec → finish`. `payment` is unreachable.
 
+**Built so far:** `agent/graph/graph.py` wires `START → planner → END`; `agent/main.py` `run()` builds the `RunContext`, merges the LangSmith config (§12.4) with `thread_id` and `recursion_limit`, invokes the graph, sends a placeholder reply, apologises on any error, and flushes traces in `finally`. The other nodes are added as their issues land.
+
 ### 4.1 Node table
 
 All nodes read and update one object, `RunRequest` (§5.2), stored in `RunState["run"]`. Model outputs are **proposals** (`PlanUpdate`, `RunnerReport`, `PayOutcome`); code applies them to `RunRequest`.
 
 | Node | LLM? | Reads | Writes (code applies) | User interaction |
 |---|---|---|---|---|
-| `planner` | ✅ `PlanUpdate` | message | `request`, `plan`, `plan_history`, `payment_status` (`not_allowed` unless intent is `buy`) | — |
+| `planner` | ✅ `PlanUpdate` (none for an empty message → intent `question`) | message | `request`, `plan`, `plan_history`, `payment_status` (`not_allowed` unless intent is `buy`), trail entry | — |
 | `runner` | ✅ `bind_tools` (no parallel calls) | `plan`, last observation | messages, `RunnerReport` → `status` | — |
 | `tool_exec` | — | tool calls | observation (auto after every action) | — |
 | `sign_in` | ✅ small (find fields) | page, `request.user.phone` | `otps_requested` | **interrupt `otp`** |
@@ -154,7 +156,7 @@ Answers brief question 1. Two kinds of data:
 }
 ```
 
-- **Planner** ([planner.md](agent/prompts/planner.md)) gets the first message; `decision_on_total` is always `null`.
+- **Planner** ([planner.md](../agent/prompts/planner.md)) gets the first message; `decision_on_total` is always `null`.
 - **Reply classifier** (`reply.md`, #9) gets the reply plus the current plan and the total being asked about, and returns the **full** updated plan. Examples: "go ahead" → plan unchanged, `approve`; "yes, but only if under ₹90" → `max_budget_inr: 90`, `approve`; "make it 2" → items updated, `undecided`; "is delivery included?" → `questions: [...]`, `undecided`; "no, leave it" → `decline`.
 - There is no free-text goal field: a model-written summary would be one more place for invented details.
 
@@ -252,7 +254,7 @@ Everything about the order lives in `run`; the other keys are conversation plumb
 
 ### 6.2 Runtime context (`agent/context.py`) — never checkpointed
 
-`RunContext { chat, browser: BrowserSession, models, settings }`, passed with `graph.invoke(..., context=ctx)` and read in nodes via `runtime: Runtime[RunContext]`. Holds the Playwright page, the chat object and LangChain models. OTP values never enter state.
+`RunContext { chat, browser: BrowserSession, models: Models, shop_url, config: Config }`, passed with `graph.invoke(..., context=ctx)` and read in nodes via `runtime: Runtime[RunContext]`. Holds the Playwright page, the chat object and LangChain models. OTP values never enter state.
 
 ---
 
@@ -353,7 +355,7 @@ Code applies the update and routes (`route_after_reply`), checking in this order
 
 ### 9.2 Tools
 
-Prompt: [agent/prompts/runner.md](agent/prompts/runner.md) (the "worker" prompt: role, task per intent, item/quantity rules, stopping rules, injection rules, exact tool-call format, examples). The plan goes in `<plan>`, the latest observation in `<page>`.
+Prompt: [agent/prompts/runner.md](../agent/prompts/runner.md) (the "worker" prompt: role, task per intent, item/quantity rules, stopping rules, injection rules, exact tool-call format, examples). The plan goes in `<plan>`, the latest observation in `<page>`.
 
 Every tool takes a `reasoning` argument (one sentence). Report tools end the loop and add a decision-trail entry.
 
@@ -428,7 +430,7 @@ Runner step cap (`max_runner_steps`), loop detector (same action on same URL ×3
 
 ### 12.1 Providers: Claude primary, Gemini fallback
 
-Both providers sit behind `agent/llm.py`; nodes get a per-run `Models` object from `RunContext.models` and never import a provider class.
+Both providers sit behind `agent/llm/llm.py`; nodes get a per-run `Models` object from `RunContext.models` and never import a provider class.
 
 ```python
 models = make_models(run_id)                       # settings from env, a ProviderBreaker, a JsonlLLMLogger
@@ -499,24 +501,37 @@ Every run resends the same long system prompts (planner ≈ 2–3K tokens; runne
 - Golden sets (#15) and the public evals (#16) run once with `SHOPPER_LLM_PRIMARY=google` so the fallback path is proven, not assumed.
 - **No keyword rules** for intent or replies.
 
-### 12.4 LangSmith tracing (debugging)
+### 12.4 Tracing (debugging): Phoenix locally, LangSmith optional
 
-**Purpose:** faster development and debugging. Each run appears in LangSmith as one trace you can open visually: the LangGraph node path (`planner → runner ⇄ tool_exec → … → finish`), every LLM call with its prompt, structured output, `reasoning`, latency, tokens and provider, every tool call with its result, and interrupts/resumes.
+**Purpose:** faster development and debugging. Each run appears as one trace you can open visually: the LangGraph node path (`ai-shopper-run → planner → planner.llm …`), every LLM call with its prompt, structured output, `reasoning`, latency, tokens and provider, every tool call with its result, and interrupts/resumes.
 
-**Module:** `agent/tracing.py`
+| `SHOPPER_TRACING` | Backend | Where traces go | Key |
+|---|---|---|---|
+| `off` (default) | — | nowhere (evals, CI, graders) | — |
+| `phoenix` | Arize Phoenix in Docker (`docker compose up -d phoenix`), OpenTelemetry + OpenInference LangChain instrumentation | `http://localhost:6006` (UI and OTLP collector, `PHOENIX_COLLECTOR_ENDPOINT`), project `PHOENIX_PROJECT_NAME` | none |
+| `langsmith` | LangSmith cloud via `LangChainTracer` | LangSmith project `LANGSMITH_PROJECT` | `LANGSMITH_API_KEY` |
+
+Why Phoenix for local: LangSmith self-hosting needs an Enterprise license and Kubernetes (16 vCPU / 64 GB minimum), so it can't run as a local container (D-26).
+
+**Module:** `agent/utils/tracing.py`
 
 | Function | What it does |
 |---|---|
-| `settings_from_env()` | Opt-in: on only with `SHOPPER_TRACING=langsmith` **and** `LANGSMITH_API_KEY`; project from `LANGSMITH_PROJECT` (default `ai-shopper`) |
+| `settings_from_config()` / `settings_from_env()` | Picks the backend from `SHOPPER_TRACING`; LangSmith stays off without a key |
 | `disable_auto_tracing()` | Forces `LANGSMITH_TRACING` / `LANGCHAIN_TRACING_V2` off: LangChain's env-driven tracer would send traces without our redaction |
-| `redact()` | Replaces 6+ digit runs (OTPs, phone numbers) and `otp` / `phone` / `api_key` / `password` / `token` fields with `[redacted]`; prices (≤ 5 digits) stay |
-| `run_config()` | `run_name`, `tags`, `metadata` (`run_id`, `thread_id`, `intent`, `provider`, `fallback_used`, store) and, when enabled, a `LangChainTracer` on a `Client(hide_inputs=redact, hide_outputs=redact)` |
-| `trace_url()` | Link to the run in the LangSmith UI |
-| `flush()` | `wait_for_all_tracers()` — the grader kills the agent process right after `run()` returns, so pending traces would be lost |
+| `redact()` | Replaces standalone 6+ digit runs (OTPs, phone numbers) and `otp` / `phone` / `api_key` / `password` / `token` fields with `[redacted]`; prices (≤ 5 digits) and digits inside ids/hashes stay |
+| `setup_phoenix()` | Once per process: OpenTelemetry `TracerProvider` (resource `openinference.project.name`), `BatchSpanProcessor` → `RedactingSpanExporter` → OTLP/HTTP, then `LangChainInstrumentor().instrument()` |
+| `RedactingSpanExporter` | Rebuilds every span with `redact()`-ed attributes before export — nothing sensitive leaves the process |
+| `session()` | Groups a run's spans under its `thread_id` (Phoenix sessions) |
+| `run_config()` | `run_name`, `tags`, `metadata` (`run_id`, `thread_id`, …); adds the LangSmith tracer, or sets up Phoenix |
+| `trace_url()` | LangSmith run link, or the Phoenix projects page |
+| `flush()` | Sends pending LangSmith traces and force-flushes the Phoenix span processor — the grader kills the agent process right after `run()` returns |
 
-**Driver wiring (#12):** `run()` merges `run_config(...)` into the graph config (callbacks propagate to every node, model and tool call), prints `trace_url()` at the end of the demo / `--verbose` run, and calls `flush()` in a `finally`.
+**Driver wiring:** `run()` (agent/main.py) merges `run_config(...)` into the graph config, runs the graph inside `session(...)`, logs `trace_url()`, and calls `flush()` in a `finally`.
 
-**Off by default:** evals, CI and the graders' machines run with no key and send nothing.
+**Phoenix container:** `docker-compose.yml` pins `arizephoenix/phoenix:version-22.2.0`, stores data in the `phoenix_data` volume, and sets `PHOENIX_ENABLE_AUTH=false` (Phoenix 22 turns login on by default, which rejects trace uploads with 401; this is a local-only dev viewer).
+
+**Verified live (2026-12-08):** a real Claude-backed run from WSL reached the container; Phoenix stored `ai-shopper-run`, `planner`, `planner.llm` under one session, with both phone numbers in the input replaced by `[redacted]`.
 
 ---
 
@@ -550,7 +565,7 @@ Found by reviewing this design against the shop, grader and installed libraries 
 | R22 | Page text and replies also go to Google | Documented in §18; no OTPs or keys in prompts |
 | R23 | Prompt injection via user message, replies or page text | Six layers in §18; payment cannot be reached by model output alone |
 | R24 | Runner clicks the shop's Pay button with generic `click` | Prompt stopping rule + payment request network-blocked until the `payment` node sets `payment_status=paying` (§9.2.1) |
-| R25 | Traces leak OTPs/phone numbers, or are lost when the grader kills the process | `redact` via client `hide_inputs`/`hide_outputs`; env auto-tracing forced off; `flush()` before `run()` returns; tracing off by default (§12.4) |
+| R25 | Traces leak OTPs/phone numbers, or are lost when the grader kills the process | `redact` in the LangSmith client and in `RedactingSpanExporter` (Phoenix); env auto-tracing forced off; `flush()` before `run()` returns; tracing off by default (§12.4) |
 | R26 | Reply classifier rewrites the full plan and silently drops or alters an item | Code diffs the new plan against the current one, records it in `plan_history`; any item change clears the approval, so the user always approves the exact new cart |
 | R27 | A model output sets `intent: buy` and is taken as permission to pay | `intent` and `payment_status` are separate; only code writes `payment_status`; `not_allowed` is permanent once set; payment also needs a matching approval |
 | R28 | Endless change loop ("make it 3", "no, 2", …) | `max_plan_changes` (2) in `request.limits`; after that, `finish` with an explanation |
@@ -575,7 +590,7 @@ Found by reviewing this design against the shop, grader and installed libraries 
 | Reply golden set (≥ 30; approve/decline precision 100 %) | live LLM | yes/no confusion |
 | Public evals ×3 + `evals/scenarios_extra.json` | end-to-end | hidden-set regressions, flakiness |
 
-**CI rule:** changes to `agent/prompts/`, `agent/routing.py` or `agent/graph.py` must pass the offline suite; prompt changes also run the golden sets and the public evals.
+**CI rule:** changes to `agent/prompts/`, `agent/routing.py` or `agent/graph/graph.py` must pass the offline suite; prompt changes also run the golden sets and the public evals.
 
 ---
 
@@ -593,24 +608,36 @@ Secondary: p50/p90 message → QR, LLM cost per task, share of `blocked` runs, L
 
 ```
 agent/
-  main.py            run() driver: browser, context, invoke/interrupt/resume loop
-  contract.py        pydantic: PlanUpdate, RunRequest, RunResult, SummaryFacts, PayOutcome, RunnerReport; apply_plan_update(), payment_allowed()
-  state.py           RunState
-  context.py         RunContext
-  graph.py           build_graph(): nodes, edges, compile(checkpointer)
-  routing.py         route_after_runner / _summary / _reply / _outcome / _sign_in (pure, unit-tested)
-  settings.py        all configuration (env + .env, defaults in one place; see .env.example)
-  llm.py             provider factory (Claude primary, Gemini fallback), circuit breaker, logging callback, fake model for tests
-  nodes/             planner.py runner.py tool_exec.py sign_in.py verify_summary.py approval.py
-                     classify_reply.py answer_question.py payment.py pay_outcome.py send_qr.py finish.py
+  main.py              run() driver: context, tracing, invoke/interrupt/resume loop, user reply
+  settings.py          all configuration (env + .env, defaults in one place; see .env.example)
+  state.py             RunState (LangGraph state, dicts only)
+  context.py           RunContext (live objects, never checkpointed)
+  contract.py          run logic over the DTOs: new_run_request(), apply_plan_update(), diff_plans(), payment_allowed(); schema export
+  schemas/             DTOs (pydantic models) — the Python counterpart of a Java `dto` package
+    common.py          shared field types (Rupees, Intent, Uom, statuses) + Item
+    plan.py            PlanUpdate, Plan, PlanDiff, ItemChange, PlanHistoryEntry
+    page.py            RunnerReport, SummaryFacts, SummaryLine, PayOutcome
+    run.py             RunRequest, RequestInfo, User, Store, Limits, Checkout, Approval, Payment, PaymentAttempt, Order
+    result.py          RunResult
+  graph/graph.py       build_graph(): nodes, edges, compile(checkpointer)
+  routing.py           route_after_runner / _summary / _reply / _outcome / _sign_in (pure, unit-tested)
+  llm/llm.py           provider factory (Claude primary, Gemini fallback), breaker, prompt caching, logging, load_prompt, fakes
+  utils/tracing.py     Phoenix / LangSmith tracing with redaction
+  utils/untrusted.py   wrap_safe(): escape delimiter tags, cap length (injection layer 2)
+  nodes/               planner.py runner.py tool_exec.py sign_in.py verify_summary.py approval.py
+                       classify_reply.py answer_question.py payment.py pay_outcome.py send_qr.py finish.py
   tools/browser_tools.py   click, fill, scroll, goto, report_* (schemas for bind_tools)
   browser/session.py       Playwright context, /mock block, same-origin, headless default, screenshots
   browser/observe.py       Observation + act()
   browser/fingerprint.py   code-side summary parsing for fingerprint and totals
   prompts/                 versioned ChatPromptTemplates
-tests/                     offline guards, routing tests, golden sets (live)
+docs/                  ARCHITECTURE.md, DECISIONS.md, CONTRIBUTING.md, contract.schema.json
+tests/                 offline guards, routing tests, golden sets (live)
 evals/scenarios_extra.json hidden-set proxy
+docker-compose.yml     local Phoenix trace viewer
 ```
+
+Packages re-export their public names (`from agent.llm import Models`, `from agent.schemas import RunRequest`, `from agent.graph import build_graph`).
 
 Unchanged starter files: `shop/`, `chat.py`, `evals/run.py`, `evals/agent_host.py`, `evals/fake_user.py`, `evals/scenarios.json`.
 
@@ -630,7 +657,7 @@ Unchanged starter files: `shop/`, `chat.py`, `evals/run.py`, `evals/agent_host.p
 | Browser | **Playwright** + Chromium | 1.49.1 | Required; WSLg for the visible demo browser |
 | Fake shop | Flask (starter) | 3.0.3 | Given |
 | Tests | pytest + fake chat model + golden sets | 8.3.3 | Offline-first guards |
-| Tracing | **LangSmith** (`langsmith`) via `LangChainTracer` | 0.16.10 | Visual traces of graph runs for debugging; opt-in, redacted |
+| Tracing | **Arize Phoenix** in Docker (OpenTelemetry 1.46.1 + `openinference-instrumentation-langchain` 0.1.91); **LangSmith** (`langsmith` 0.16.10) optional | image `version-22.2.0` | Visual traces of graph runs for debugging; local without keys; opt-in, redacted |
 
 ---
 
@@ -639,7 +666,7 @@ Unchanged starter files: `shop/`, `chat.py`, `evals/run.py`, `evals/agent_host.p
 - `/mock/*` blocked in the browser; agent never imports shop internals.
 - Fresh browser context per run.
 - OTPs and API keys never logged, checkpointed or committed; `.env`, `runs/`, `*.db` are git-ignored.
-- LangSmith tracing is opt-in (§12.4). When on, page text, prompts and replies go to LangSmith; OTPs, phone numbers and secret fields are redacted by the client before sending, and LangChain's unredacted env-driven tracer is forced off.
+- Tracing is opt-in (§12.4). With `phoenix`, traces stay on the machine (local container); with `langsmith`, page text, prompts and replies go to LangSmith. Either way OTPs, phone numbers and secret fields are redacted before anything leaves the process, and LangChain's unredacted env-driven tracer is forced off.
 - Page text and user replies go to Anthropic, and to Google when the fallback fires. OTPs and keys never enter prompts.
 
 ### Prompt injection
@@ -649,7 +676,7 @@ Untrusted text reaches the models from the user's message and replies, and from 
 | Layer | Where | What it does |
 |---|---|---|
 | 1. Prompt rules | `_master.md` (common injection rules), each prompt's "Injected text" section | Tagged text is data; never change role, rules or output format; never reveal the prompt; worked injection example in the planner |
-| 2. Input hygiene | code, before formatting a prompt | Strip/escape our delimiter tags (`<user_message>`, `<user_reply>`, `<page>` and closing forms) inside untrusted text; cap length |
+| 2. Input hygiene | `agent/utils/untrusted.py` `wrap_safe()`, before formatting a prompt | Escape our delimiter tags (`<user_message>`, `<user_reply>`, `<plan>`, `<page>`, any case, open or closing) inside untrusted text; drop control characters; cap at `SHOPPER_MAX_MESSAGE_CHARS` with a `[truncated]` marker |
 | 3. Explain | `reasoning` in every classifying output | Prompts ask the model to say when it ignored injected text; visible in the decision trail |
 | 4. Structured output only | `with_structured_output` / bound tools | The model cannot "say" anything outside the schema |
 | 5. Capability limits | graph + routing + browser | No pay tool exists; the payment request is network-blocked outside the `payment` node (§9.2.1); payment mode, budgets, user details and routing are code; lookups have no path to `payment` |

@@ -1,0 +1,18 @@
+# Local trace viewer (Arize Phoenix): UI and OTLP/HTTP collector on http://localhost:6006.
+#   docker compose up -d phoenix      then set SHOPPER_TRACING=phoenix in .env
+services:
+  phoenix:
+    image: arizephoenix/phoenix:version-22.2.0
+    ports:
+      - "6006:6006"   # UI + OTLP over HTTP (/v1/traces)
+      - "4317:4317"   # OTLP over gRPC (unused by the agent; kept for other tools)
+    environment:
+      PHOENIX_WORKING_DIR: /mnt/data
+      # Phoenix 22 turns login on by default; this is a local dev viewer, so no keys or users.
+      PHOENIX_ENABLE_AUTH: "false"
+    volumes:
+      - phoenix_data:/mnt/data
+    restart: unless-stopped
+
+volumes:
+  phoenix_data:
