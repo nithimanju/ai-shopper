@@ -12,6 +12,8 @@ from urllib.parse import urlparse
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from agent.settings import Config, load_settings
+
 Rupees = Annotated[int, Field(ge=0, description="Whole rupees; no symbol, no decimals.")]
 Intent = Literal["buy", "lookup", "question"]
 Uom = Literal["pc", "pack", "g", "kg", "ml", "L"]
@@ -102,11 +104,16 @@ class Store(BaseModel):
 class Limits(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    max_runner_steps: int = 40
-    max_otps: int = 2
-    max_pay_attempts: int = 4
-    max_plan_changes: int = 2
-    wall_clock_s: int = 480
+    max_runner_steps: int
+    max_otps: int
+    max_pay_attempts: int
+    max_plan_changes: int
+    wall_clock_s: int
+
+    @classmethod
+    def from_settings(cls, config: Config | None = None) -> Limits:
+        config = config or load_settings()
+        return cls(**{name: getattr(config, name) for name in cls.model_fields})
 
 
 class RequestInfo(BaseModel):
@@ -116,7 +123,7 @@ class RequestInfo(BaseModel):
     thread_id: str
     user: User
     store: Store
-    limits: Limits = Field(default_factory=Limits)
+    limits: Limits = Field(default_factory=Limits.from_settings)
 
 
 class Plan(BaseModel):
@@ -273,8 +280,9 @@ def new_run_request(
         run_id=f"r_{uuid.uuid4().hex[:12]}",
         thread_id=thread_id_for(idempotency_key(phone, shop_url, message)),
         user=User(name=str(profile.get("name", "")), phone=phone),
-        store=Store(name=store_name or urlparse(shop_url).netloc or shop_url, base_url=shop_url.rstrip("/")),
-        limits=limits or Limits(),
+        store=Store(name=store_name or load_settings().store_name or urlparse(shop_url).netloc or shop_url,
+                    base_url=shop_url.rstrip("/")),
+        limits=limits or Limits.from_settings(),
     )
     return RunRequest(
         request=request,
