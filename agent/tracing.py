@@ -1,8 +1,4 @@
-"""LangSmith tracing for debugging: opt-in, redacted, and flushed before the process exits.
-
-Turn on with SHOPPER_TRACING=langsmith and LANGSMITH_API_KEY (optional LANGSMITH_PROJECT).
-Every run then shows up in LangSmith as one trace: graph nodes, LLM calls, tool calls.
-"""
+"""LangSmith tracing — see ARCHITECTURE §12.4."""
 
 from __future__ import annotations
 
@@ -19,10 +15,10 @@ DEFAULT_PROJECT = "ai-shopper"
 RUN_NAME = "ai-shopper-run"
 REDACTED = "[redacted]"
 
-# Six or more digits in a row: OTPs (6) and phone numbers (10). Prices are at most 5 digits.
+# OTPs (6 digits) and phones (10); prices stay under 6 digits.
 _LONG_DIGITS = re.compile(r"(?<!\d)\d{6,}(?!\d)")
 _SECRET_KEYS = {"otp", "phone", "api_key", "password", "token"}
-# Env vars that make LangChain add its own tracer, which would bypass our redaction.
+# LangChain's env-driven tracer would bypass redaction.
 _AUTO_TRACING_VARS = ("LANGSMITH_TRACING", "LANGSMITH_TRACING_V2", "LANGCHAIN_TRACING_V2", "LANGCHAIN_TRACING")
 
 
@@ -34,7 +30,6 @@ class TracingSettings:
 
 
 def settings_from_env(env: Mapping[str, str] = os.environ) -> TracingSettings:
-    """Tracing is off unless SHOPPER_TRACING=langsmith and an API key are both set."""
     project = env.get("LANGSMITH_PROJECT") or DEFAULT_PROJECT
     if env.get("SHOPPER_TRACING", "").strip().lower() != "langsmith":
         return TracingSettings(False, project, "SHOPPER_TRACING is not 'langsmith'")
@@ -44,7 +39,6 @@ def settings_from_env(env: Mapping[str, str] = os.environ) -> TracingSettings:
 
 
 def disable_auto_tracing(env: MutableMapping[str, str] = os.environ) -> None:
-    """Force LangChain's env-driven tracer off; we attach our own redacting tracer instead."""
     for name in _AUTO_TRACING_VARS:
         if env.get(name, "").strip().lower() == "true":
             log.warning("%s=true ignored: use SHOPPER_TRACING=langsmith (redacted tracing)", name)
@@ -52,7 +46,6 @@ def disable_auto_tracing(env: MutableMapping[str, str] = os.environ) -> None:
 
 
 def redact(value: Any) -> Any:
-    """Remove OTPs, phone numbers and secret fields from trace inputs/outputs."""
     if isinstance(value, str):
         return _LONG_DIGITS.sub(REDACTED, value)
     if isinstance(value, Mapping):
@@ -70,7 +63,6 @@ def run_config(
     tags: Iterable[str] = (),
     metadata: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Config fragment to merge into graph.invoke(config=...). Adds the tracer only when enabled."""
     config: dict[str, Any] = {
         "run_name": RUN_NAME,
         "tags": ["ai-shopper", *tags],
@@ -86,7 +78,6 @@ def run_config(
 
 
 def trace_url(config: Mapping[str, Any]) -> str | None:
-    """Link to the latest traced run in the LangSmith UI, or None when tracing is off."""
     for callback in config.get("callbacks") or []:
         if getattr(callback, "latest_run", None) is not None:
             try:
@@ -97,7 +88,7 @@ def trace_url(config: Mapping[str, Any]) -> str | None:
 
 
 def flush() -> None:
-    """Send pending traces now. The eval grader kills the agent process right after run() returns."""
+    """The grader kills the process right after run() returns; send pending traces first."""
     from langchain_core.tracers.langchain import wait_for_all_tracers
 
     wait_for_all_tracers()

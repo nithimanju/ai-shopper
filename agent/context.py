@@ -1,0 +1,24 @@
+"""Runtime context (live objects, never checkpointed) — see ARCHITECTURE §6.2."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, Protocol
+
+
+class Chat(Protocol):
+    profile: dict[str, Any]
+
+    def say(self, text: str) -> None: ...
+    def ask(self, question: str) -> str | None: ...
+    def request_otp(self, phone: str) -> str | None: ...
+    def request_approval(self, amount_inr: int, summary: str) -> str | None: ...
+    def send_payment_qr(self, png_bytes: bytes, amount_inr: int) -> None: ...
+
+
+@dataclass
+class RunContext:
+    chat: Chat
+    browser: Any                     # agent.browser.session.BrowserSession (#5)
+    models: Any                      # agent.llm model factory output (#3)
+    settings: dict[str, Any] = field(default_factory=dict)

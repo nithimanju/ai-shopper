@@ -13,6 +13,10 @@ Grocery-buying agent (Tipstat take-home): the user approves the exact total once
 - Models come only from `agent/llm.py` (Claude primary, Gemini fallback).
 - Secrets only in env vars; never log, checkpoint or commit OTPs or keys.
 
+## Code comments
+
+Keep comments and docstrings short. Don't restate what a markdown file (`ARCHITECTURE.md`, `DECISIONS.md`, `CONTRIBUTING.md`, prompt READMEs) already explains; link the section instead (e.g. `# see ARCHITECTURE §5.2`). Comment only what the code can't say: a non-obvious reason, a verified library quirk, or a constraint from the grader.
+
 ## Documentation
 
 Update `ARCHITECTURE.md` and add a `DECISIONS.md` entry in the same commit as any design change or human override. Formats: [CONTRIBUTING.md](CONTRIBUTING.md).
