@@ -77,6 +77,8 @@ class Config(BaseModel):
 
     # --- Untrusted text put into prompts (ARCHITECTURE §18, layer 2)
     max_message_chars: int = Field(2000, ge=100, validation_alias=_env("SHOPPER_MAX_MESSAGE_CHARS"))
+    max_observation_chars: int = Field(6000, ge=500, validation_alias=_env("SHOPPER_MAX_OBSERVATION_CHARS"))
+    loop_repeat_limit: int = Field(3, ge=2, validation_alias=_env("SHOPPER_LOOP_REPEAT_LIMIT"))
 
     # --- Graph
     recursion_limit: int = Field(150, ge=10, validation_alias=_env("SHOPPER_RECURSION_LIMIT"))

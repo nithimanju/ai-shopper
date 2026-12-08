@@ -11,6 +11,7 @@ from agent import main
 from agent.llm import llm
 from agent.utils import tracing
 from agent.settings import Config
+from tests.fakes import call, store
 
 PHOENIX = {"SHOPPER_TRACING": "phoenix", "PHOENIX_PROJECT_NAME": "shopper-test"}
 
@@ -50,9 +51,10 @@ def test_graph_run_is_traced_redacted_and_grouped_by_session(memory):
         def say(self, text): ...
 
     state = main.run_with("get 1 kg onions, call me on 9123456789", Chat(), "http://127.0.0.1:5050",
-                          config=config, models=llm.fake_models([reply]))
+                          config=config, models=llm.fake_models([reply], navigator=[call("report_at_summary")]),
+                          browser=store())
     spans = memory.get_finished_spans()
-    assert {s.name for s in spans} >= {"ai-shopper-run", "planner", "planner.llm"}
+    assert {s.name for s in spans} >= {"ai-shopper-run", "planner", "planner.llm", "runner", "runner.llm", "tool_exec"}
     [llm_span] = [s for s in spans if s.name == "planner.llm"]
     assert llm_span.attributes["openinference.span.kind"] == "LLM"
     everything = json.dumps([dict(s.attributes) for s in spans])

@@ -41,6 +41,7 @@ New entries go at the bottom; superseded entries are never deleted — mark them
 | D-25 | 2026-12-08 | `agent/settings.py` from `.env`; no hardcoded config; tests isolated from `.env` | Human |
 | D-26 | 2026-12-08 | Local tracing with Arize Phoenix in Docker (LangSmith kept as optional cloud backend) | Human choice after AI research |
 | D-27 | 2026-12-08 | Code layout: DTOs in `agent/schemas/`, `llm/`, `utils/`, `graph/` packages; docs in `docs/` | Human |
+| D-28 | 2026-12-08 | Runner node + tools before the browser session, behind a `BrowserPort` with a `FakeBrowser` | Merged (human order, AI condition) |
 
 ---
 
@@ -263,6 +264,14 @@ New entries go at the bottom; superseded entries are never deleted — mark them
 - **Human decided:** "move the DTOs into the vo or schema; "and documents like architecture.md, decision.md into the docs"; "llm folder add llm and utils folder add tracing and untrusted"; "graph folder graph".
 - **Decision:** the Python counterpart of a Java `dto` package is a package of pydantic models, named `agent/schemas/` (the usual Python/FastAPI name; `models` would clash with the LLM `Models`), split into `common`, `plan`, `page`, `run`, `result`. `agent/contract.py` keeps only the logic over them (like a service class). `agent/llm/llm.py`, `agent/utils/tracing.py`, `agent/utils/untrusted.py`, `agent/graph/graph.py`; package `__init__`s re-export public names. `ARCHITECTURE.md`, `DECISIONS.md`, `CONTRIBUTING.md` live in `docs/`; `CLAUDE.md` and `README.md` stay at the root (tools look for them there).
 - **Verified:** moves done with `git mv`; all tests pass; no broken doc links; exported JSON schema matches the code (regenerated — it was stale since D-25 removed the `Limits` defaults).
+
+## D-28 · Runner before browser session — merged
+
+- **Human proposed:** "before browser session want to implement the runner node and some tools, and then browser session story … easier to integrate planner to runner node and then try to execute a tool from runner node … then can take the browser session."
+- **AI agreed, with one condition:** the runner needs something to act on, so define a `BrowserPort` interface now plus a scripted `FakeBrowser`; the real Playwright session later implements the same port.
+- **Decision:** built `BrowserPort`, `Observation`/`Element` DTOs, `render_observation`, `FakeBrowser`, tool argument DTOs + registry (`tools_for(intent)`), `runner` and `tool_exec` nodes, `route_after_tool_exec`, graph `planner → runner ⇄ tool_exec → END`, `run()` replies from the runner report.
+- **Guards in code:** report_at_summary only bound for buys; one tool call per turn (extras answered "ignored"); invalid args / unknown ids → corrective messages; hard step cap; loop detector (`SHOPPER_LOOP_REPEAT_LIMIT`); tools execute on the node thread (tested — avoids the ToolNode gotcha).
+- **Verified:** 123 offline tests; live test with real Claude driving the fake store (priced lookup answer; buy stops at the payment summary); grader path runs end to end.
 
 ---
 

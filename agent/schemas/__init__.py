@@ -10,7 +10,14 @@ from agent.schemas.common import (
     Rupees,
     Uom,
 )
-from agent.schemas.page import PayOutcome, RunnerReport, SummaryFacts, SummaryLine
+from agent.schemas.page import (
+    Element,
+    Observation,
+    PayOutcome,
+    RunnerReport,
+    SummaryFacts,
+    SummaryLine,
+)
 from agent.schemas.plan import ItemChange, Plan, PlanDiff, PlanHistoryEntry, PlanUpdate
 from agent.schemas.result import RunResult
 from agent.schemas.run import (
@@ -25,10 +32,58 @@ from agent.schemas.run import (
     Store,
     User,
 )
+from agent.schemas.tools import (
+    ClickArgs,
+    FillArgs,
+    GotoArgs,
+    PriceQuote,
+    ReportAnswerArgs,
+    ReportAtSummaryArgs,
+    ReportBlockedArgs,
+    ReportNeedsSigninArgs,
+    ReportUnavailableArgs,
+    ScrollArgs,
+)
 
 __all__ = [
-    "Approval", "Checkout", "DecisionOnTotal", "Intent", "Item", "ItemChange", "Limits", "Order", "PayOutcome",
-    "Payment", "PaymentAttempt", "PaymentStatus", "Plan", "PlanDiff", "PlanHistoryEntry", "PlanSource", "PlanUpdate",
-    "RequestInfo", "Rupees", "RunRequest", "RunResult", "RunStatus", "RunnerReport", "Store", "SummaryFacts",
-    "SummaryLine", "Uom", "User",
+    "Approval",
+    "Checkout",
+    "ClickArgs",
+    "DecisionOnTotal",
+    "Element",
+    "FillArgs",
+    "GotoArgs",
+    "Intent",
+    "Item",
+    "ItemChange",
+    "Limits",
+    "Observation",
+    "Order",
+    "PayOutcome",
+    "Payment",
+    "PaymentAttempt",
+    "PaymentStatus",
+    "Plan",
+    "PlanDiff",
+    "PlanHistoryEntry",
+    "PlanSource",
+    "PlanUpdate",
+    "PriceQuote",
+    "ReportAnswerArgs",
+    "ReportAtSummaryArgs",
+    "ReportBlockedArgs",
+    "ReportNeedsSigninArgs",
+    "ReportUnavailableArgs",
+    "RequestInfo",
+    "RunRequest",
+    "RunResult",
+    "RunStatus",
+    "RunnerReport",
+    "Rupees",
+    "ScrollArgs",
+    "Store",
+    "SummaryFacts",
+    "SummaryLine",
+    "Uom",
+    "User",
 ]

@@ -99,7 +99,7 @@ flowchart TB
 
 **Lookup:** `planner → runner ⇄ tool_exec → finish`. `payment` is unreachable.
 
-**Built so far:** `agent/graph/graph.py` wires `START → planner → END`; `agent/main.py` `run()` builds the `RunContext`, merges the LangSmith config (§12.4) with `thread_id` and `recursion_limit`, invokes the graph, sends a placeholder reply, apologises on any error, and flushes traces in `finally`. The other nodes are added as their issues land.
+**Built so far:** `agent/graph/graph.py` wires `START → planner → runner ⇄ tool_exec → END` (`route_after_tool_exec` in `agent/routing.py`: any runner report → END for now). `agent/main.py` `run()` builds the `RunContext` with a `BrowserPort` (an empty `FakeBrowser` until the Playwright session lands, §9.0), merges the tracing config (§12.4) with `thread_id` and `recursion_limit`, invokes the graph, replies from the runner's report (answer / unavailable / blocked, else a placeholder), apologises on any error, and flushes traces in `finally`. Verified live: real Claude plans, then drives the fake store to a priced lookup answer and, for a buy, to the payment summary without paying.
 
 ### 4.1 Node table
 
@@ -346,6 +346,14 @@ Code applies the update and routes (`route_after_reply`), checking in this order
 ---
 
 ## 9. Runner (browser agent)
+
+### 9.0 Browser port (built before the real browser — D-28)
+
+The runner never touches Playwright directly. It works through `BrowserPort` (`agent/browser/port.py`): `observe() -> Observation`, `click(element_id)`, `fill(element_id, text)`, `scroll(direction)`, `goto(path)`. Impossible actions (unknown id, off-site path, the blocked payment request) raise `BrowserActionError`, which `tool_exec` turns into an error line in the next observation — never a crash.
+
+- `Observation` / `Element` DTOs live in `agent/schemas/page.py`; `render_observation()` (`agent/browser/render.py`) produces the `[id] role "name" (context)` text, escaped with `wrap_safe` and capped at `SHOPPER_MAX_OBSERVATION_CHARS`.
+- `FakeBrowser` (`agent/browser/fake.py`) is a scripted in-memory store (search → results → cart → checkout/payment summary, a login page when sign-in is required, "No products match", Pay always blocked). It drives the offline runner tests and the live runner test, and stands in for the real browser in `run()` until #5.
+- The Playwright session (#5/#6) implements the same five methods; nothing above the port changes.
 
 ### 9.1 Loop
 
@@ -619,6 +627,7 @@ agent/
     page.py            RunnerReport, SummaryFacts, SummaryLine, PayOutcome
     run.py             RunRequest, RequestInfo, User, Store, Limits, Checkout, Approval, Payment, PaymentAttempt, Order
     result.py          RunResult
+    tools.py           runner tool argument DTOs (ClickArgs … ReportAtSummaryArgs)
   graph/graph.py       build_graph(): nodes, edges, compile(checkpointer)
   routing.py           route_after_runner / _summary / _reply / _outcome / _sign_in (pure, unit-tested)
   llm/llm.py           provider factory (Claude primary, Gemini fallback), breaker, prompt caching, logging, load_prompt, fakes
@@ -626,8 +635,11 @@ agent/
   utils/untrusted.py   wrap_safe(): escape delimiter tags, cap length (injection layer 2)
   nodes/               planner.py runner.py tool_exec.py sign_in.py verify_summary.py approval.py
                        classify_reply.py answer_question.py payment.py pay_outcome.py send_qr.py finish.py
-  tools/browser_tools.py   click, fill, scroll, goto, report_* (schemas for bind_tools)
-  browser/session.py       Playwright context, /mock block, same-origin, headless default, screenshots
+  tools/browser_tools.py   tool registry: ToolSpec per tool, specs_for(intent), tools_for(intent) (fixed order)
+  browser/port.py          BrowserPort protocol + BrowserActionError
+  browser/render.py        Observation → prompt text (escaped, capped)
+  browser/fake.py          FakeBrowser: scripted store for tests and until #5
+  browser/session.py       Playwright context, /mock block, same-origin, headless default, screenshots (#5)
   browser/observe.py       Observation + act()
   browser/fingerprint.py   code-side summary parsing for fingerprint and totals
   prompts/                 versioned ChatPromptTemplates
