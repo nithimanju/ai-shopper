@@ -23,5 +23,6 @@ One file per LLM call. Loaded by `load_prompt(name)` in `agent/llm.py` into a La
 |---|---|---|
 | `CLAUDE.md` | instructions for AI sessions editing prompts (not sent to models) | — |
 | `_master.md` | master prompt: common context and rules, inserted at `{master_prompt}` | — |
-| `planner.md` | `planner` node | `PlannerOutput` |
+| `planner.md` | `planner` node | `PlanUpdate` (`decision_on_total` always null) |
+| `reply.md` (to write in #9) | `classify_reply` node | `PlanUpdate` — same format, given the reply + current plan + total |
 | `runner.md` | `runner` node (browser worker) | one tool call per turn (bound tools) |
