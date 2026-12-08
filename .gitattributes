@@ -1,0 +1,5 @@
+# The agent and evals run inside WSL/Linux: keep LF line endings in the working copy on every OS.
+* text=auto eol=lf
+*.png binary
+*.pdf binary
+*.mp4 binary

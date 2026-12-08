@@ -1,5 +1,15 @@
-.venv/
+.venv
 __pycache__/
-eval_results.json
+.pytest_cache/
 screenshot.png
 payment_qr.png
+
+# Local secrets
+.env
+
+# Agent run journals and logs
+runs/
+
+# Scratch eval outputs; the final public eval_results.json is a deliverable and is committed
+*_results.json
+!eval_results.json
