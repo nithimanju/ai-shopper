@@ -36,6 +36,7 @@ New entries go at the bottom; superseded entries are never deleted — mark them
 | D-20 | 2026-12-08 | No `injection_suspected` output field | **Overridden** |
 | D-21 | 2026-12-08 | Master prompt: one place for common rules, role only in role prompts | **Overridden** (human design) |
 | D-22 | 2026-12-08 | LangSmith tracing for debugging (opt-in, redacted) | **Overridden** |
+| D-23 | 2026-12-08 | One `RunRequest` holds the run; planner and reply share `PlanUpdate`; `intent` ≠ `payment_status` | **Merged** (human design, AI conditions) |
 
 ---
 
@@ -206,6 +207,25 @@ New entries go at the bottom; superseded entries are never deleted — mark them
   - `flush()` before `run()` returns — the grader kills the process immediately, which would drop pending traces.
 - **Verified:** langsmith 0.16.10 `Client(hide_inputs=…, hide_outputs=…)` applies the callables; `LangChainTracer(client=…)` uses our client; 11 offline tests pass. The live redaction test is written but not yet run (no `LANGSMITH_API_KEY` in WSL).
 - **Trade-off accepted:** page text and prompts leave the machine when tracing is on (dev only).
+
+## D-23 · Single RunRequest, shared PlanUpdate — **merged**
+
+- **AI proposed:** separate types — `PlannerOutput` → `RunRequest` (fixed brief), `ApprovalDecision` (reply kinds approve/decline/conditional/change/question/unclear), `ApprovalGrant`, plus loose approval keys in graph state; change requests unsupported.
+- **Human proposed:** "Why can't RunRequest hold these instead of ApprovalDecision, ApprovalGrant. In the intent: we can add these intent, and make the changes as required by the user, change the items elements, payment is only done once the status is moved to buy only." Then: "Planner output or the before the payment user being asked and user response comprehended follows the same format and is translated to the RunRequest via code, and RunRequest maintains the current node state, and intent is different from the payment_status."
+- **Decision (merged):**
+  - one `RunRequest` is the run's single source of truth (`request`, `plan`, `plan_history`, `status`, `checkout`, `payment_status`, `approval`, `asks_for_total`, `payment`), stored in `RunState["run"]`;
+  - the planner and the reply classifier return the **same** `PlanUpdate`; code applies it to `RunRequest`;
+  - user changes ("make it 2", "add bread") update `plan.items` → runner re-syncs the cart → approval for the new total;
+  - `ApprovalDecision` and `ApprovalGrant` removed as types.
+- **AI conditions added:**
+  - `intent` (what the user wants, model-proposed) is separate from `payment_status` (code-only); `intent = buy` never unlocks payment by itself (R27);
+  - `PlanUpdate` gets `decision_on_total: approve | decline | undecided` (null for the first message), because "ok" and "make it 2" both keep `intent: buy` but only one approves the total;
+  - `RunRequest` stores business status, not node names (LangGraph's checkpoint already records the node);
+  - fixed `request` section (user, store, limits, ids) is never changed after the planner step;
+  - code diffs every reply's full plan against the current one and records it in `plan_history`; any item change clears the approval (R26);
+  - `max_plan_changes = 2` stops change loops (R28).
+- **Why better:** one object to read and test; routing reads one place; item changes become supported; same public-eval behaviour.
+- **Trade-offs accepted:** the reply classifier must repeat the whole plan (more tokens, guarded by the code diff); the runner must handle a non-empty cart mid-run.
 
 ---
 

@@ -70,19 +70,21 @@ flowchart TB
     R1 -- answered / unavailable / blocked --> finish
     R1 -- needs_signin --> sign_in
     R1 -- at_summary AND intent=buy --> verify_summary
-    sign_in -- phase=browsing --> runner
-    sign_in -- phase=paying --> payment
+    sign_in -- payment_status != paying --> runner
+    sign_in -- payment_status = paying --> payment
     sign_in -- OTP not given / budget spent --> finish
     verify_summary -- route_after_summary --> R2{code}
-    R2 -- over budget / cart ≠ brief --> finish
+    R2 -- over budget / cart still ≠ plan --> finish
+    R2 -- cart ≠ plan (fix once) --> runner
     R2 -- approval still valid --> payment
     R2 -- needs approval --> approval
     approval -- interrupt: approval --> classify_reply
-    classify_reply -- route_after_reply --> R3{code}
-    R3 -- yes + budgets ok --> payment
+    classify_reply -- PlanUpdate applied --> R3{code}
+    R3 -- approve + budgets ok --> payment
+    R3 -- items changed --> runner
     R3 -- question --> answer_question --> approval
-    R3 -- unclear / change (re-ask ≤1) --> approval
-    R3 -- no / no answer / condition not met --> finish
+    R3 -- undecided (re-ask ≤1) --> approval
+    R3 -- decline / no answer / over budget --> finish
     payment --> pay_outcome
     pay_outcome -- route_after_outcome --> R4{code}
     R4 -- qr_shown --> send_qr --> finish
@@ -99,38 +101,45 @@ flowchart TB
 
 ### 4.1 Node table
 
-| Node | LLM? | Reads | Writes | User interaction |
+All nodes read and update one object, `RunRequest` (§5.2), stored in `RunState["run"]`. Model outputs are **proposals** (`PlanUpdate`, `RunnerReport`, `PayOutcome`); code applies them to `RunRequest`.
+
+| Node | LLM? | Reads | Writes (code applies) | User interaction |
 |---|---|---|---|---|
-| `planner` | ✅ structured (`PlannerOutput`) | message | `request` (user details filled **in code** from `chat.profile`) | — |
-| `runner` | ✅ `bind_tools` (no parallel calls) | request.brief, last observation | messages, `runner_report` | — |
+| `planner` | ✅ `PlanUpdate` | message | `request`, `plan`, `plan_history`, `payment_status` (`not_allowed` unless intent is `buy`) | — |
+| `runner` | ✅ `bind_tools` (no parallel calls) | `plan`, last observation | messages, `RunnerReport` → `status` | — |
 | `tool_exec` | — | tool calls | observation (auto after every action) | — |
-| `sign_in` | ✅ small (find fields) | page, phone | `otps_requested`, `phase` | **interrupt `otp`** |
-| `verify_summary` | ✅ structured, **cross-checked by code** | page | `summary`, `fingerprint` (code) | — |
-| `approval` | — | summary | — (pure interrupt node) | **interrupt `approval`** |
-| `classify_reply` | ✅ structured (skipped when reply is `None`) | reply, summary | `decision`, `approval_grant` | — |
-| `answer_question` | ✅ short answer **+ code-appended ₹ breakdown** | decision, summary | `said[]` | `say` (marker) |
-| `payment` | — | approval_grant, page | `pay_attempts[]`, `phase=paying` | **interrupt `otp`** if site asks |
-| `pay_outcome` | ✅ structured + URL/HTTP check | page | `outcome`, `order` | — |
-| `send_qr` | — | order, page | `qr_sent` marker | `send_payment_qr` once |
-| `finish` | — | state | `status`, `result` | `say` final message (marker) |
+| `sign_in` | ✅ small (find fields) | page, `request.user.phone` | `otps_requested` | **interrupt `otp`** |
+| `verify_summary` | ✅ `SummaryFacts`, **cross-checked by code** | page | `checkout` (lines, delivery, total, fingerprint by code), `status=at_summary` | — |
+| `approval` | — | `checkout` | `payment_status=awaiting_approval`, `asks_for_total` (pure interrupt node) | **interrupt `approval`** |
+| `classify_reply` | ✅ `PlanUpdate` (skipped when reply is `None`) | reply, current `plan`, `checkout` | `plan`, `plan_history`, `approval`, `payment_status` | — |
+| `answer_question` | ✅ short answer **+ code-appended ₹ breakdown** | `plan.questions`, `checkout` | `said[]` | `say` (marker) |
+| `payment` | — | `approval`, `checkout`, page | `payment.attempts[]`, `payment_status=paying` | **interrupt `otp`** if site asks |
+| `pay_outcome` | ✅ `PayOutcome` + URL/HTTP check | page | `payment.order`, `payment_status`, `status` | — |
+| `send_qr` | — | `payment.order`, page | `payment.qr_sent` | `send_payment_qr` once |
+| `finish` | — | `RunRequest` | `RunResult` | `say` final message (marker) |
 
 ### 4.2 Routing functions (`agent/routing.py`, pure Python — the money rules)
 
-| Function | Inputs | Rules |
+All functions read `RunRequest` only.
+
+| Function | Reads | Rules |
 |---|---|---|
-| `route_after_runner` | intent, runner_report | `lookup`/`question` intents → `finish` whatever the report says; `needs_signin` → `sign_in`; `at_summary` → `verify_summary` |
-| `route_after_summary` | summary, fingerprint, brief, budgets, approval_grant | cart lines ≠ brief items/qty → `finish` (blocked); total > `max_budget_inr` → `finish`; a line > its `per_item_budget_inr` → `finish`; valid grant with same amount + fingerprint → `payment`; else `approval` |
-| `route_after_reply` | decision, total, asks_for_total | yes → `payment`; conditional → compare in code; question → `answer_question`; unclear/change → `approval` if asks < 2; else `finish` |
-| `route_after_outcome` | outcome, attempts | see §7 |
-| `route_after_sign_in` | phase, result | `browsing` → `runner`; `paying` → `payment`; failure → `finish` |
+| `route_after_runner` | `plan.intent`, `status` | intent `lookup`/`question` → `finish` whatever the report says; `needs_signin` → `sign_in`; `at_summary` and intent `buy` → `verify_summary` |
+| `route_after_summary` | `checkout`, `plan`, `approval` | cart lines ≠ `plan.items` → `runner` once to fix the cart, then `finish` (blocked); total > `plan.max_budget_inr` or a line > its `per_item_budget_inr` → `finish` (`over_budget`, no ask); `approval` matches total + fingerprint → `payment`; else `approval` |
+| `route_after_reply` | reply, `plan_history[-1]`, `checkout`, `asks_for_total` | see §8.3 |
+| `route_after_outcome` | `payment` | see §7 |
+| `route_after_sign_in` | `payment_status`, result | `paying` → `payment`; otherwise → `runner`; failure → `finish` |
 
 ---
 
-## 5. Contract (planner → runner → result)
+## 5. Contract
 
-Answers brief question 1.
+Answers brief question 1. Two kinds of data:
 
-### 5.1 PlannerOutput (what the LLM produces)
+- **`PlanUpdate`** — what a model proposes about the user's wishes, from the first message *and* from every reply to the approval question. Same format both times.
+- **`RunRequest`** — the single object the run works on. Built and updated **only by code**, from `PlanUpdate`s and from what code reads on the page.
+
+### 5.1 PlanUpdate (what the planner and the reply classifier return)
 
 ```jsonc
 {
@@ -140,38 +149,64 @@ Answers brief question 1.
     { "name": "milk", "qty": 1, "uom": "L", "per_item_budget_inr": null }
   ],
   "max_budget_inr": null,                   // user-stated cap for the whole order
-  "questions": []                           // for lookup/question: what to find out
+  "questions": [],                          // what the user wants to know
+  "decision_on_total": null                 // replies only: "approve" | "decline" | "undecided"; null for the first message
 }
 ```
 
-Prompt: [agent/prompts/planner.md](agent/prompts/planner.md). There is no free-text goal field: the runner works from the structured `intent`, `items` and `questions`, and a model-written summary would be one more place for invented details.
+- **Planner** ([planner.md](agent/prompts/planner.md)) gets the first message; `decision_on_total` is always `null`.
+- **Reply classifier** (`reply.md`, #9) gets the reply plus the current plan and the total being asked about, and returns the **full** updated plan. Examples: "go ahead" → plan unchanged, `approve`; "yes, but only if under ₹90" → `max_budget_inr: 90`, `approve`; "make it 2" → items updated, `undecided`; "is delivery included?" → `questions: [...]`, `undecided`; "no, leave it" → `decline`.
+- There is no free-text goal field: a model-written summary would be one more place for invented details.
 
-### 5.2 RunRequest (what the graph runs on — built by code from PlannerOutput)
+### 5.2 RunRequest (the run's single source of truth)
 
 ```jsonc
 {
-  "run_id": "r_7f3c…",
-  "thread_id": "sha256(idempotency_key)",    // LangGraph checkpoint key
-  "brief": { "intent": "buy", "store": {"name": "FreshCart", "base_url": "..."},
-             "items": [ {"name": "milk", "qty": 1, "uom": "L", "per_item_budget_inr": null} ], "questions": [] },
-  "payment": { "mode": "with_approval", "max_budget_inr": null, "method": "upi_qr" },
-  "user":   { "name": "Asha", "phone": "9000000001" },          // from chat.profile, never from the LLM
-  "limits": { "max_runner_steps": 40, "max_otps": 2, "max_pay_attempts": 4, "wall_clock_s": 480 }
+  "request": {                               // fixed for the whole run; code only
+    "run_id": "r_7f3c…",
+    "thread_id": "sha256(idempotency_key)",  // LangGraph checkpoint key
+    "user":   { "name": "Asha", "phone": "9000000001" },       // from chat.profile, never from a model
+    "store":  { "name": "FreshCart", "base_url": "..." },
+    "limits": { "max_runner_steps": 40, "max_otps": 2, "max_pay_attempts": 4, "max_plan_changes": 2, "wall_clock_s": 480 }
+  },
+  "plan": {                                  // from PlanUpdate, applied by code
+    "intent": "buy", "items": [ {"name": "milk", "qty": 1, "uom": "L", "per_item_budget_inr": null} ],
+    "max_budget_inr": null, "questions": []
+  },
+  "plan_history": [                          // code: every applied PlanUpdate and its diff
+    {"source": "planner", "diff": "initial", "reasoning": "…"},
+    {"source": "reply", "diff": "items: milk qty 1 → 2", "reasoning": "\"make it 2\" …"}
+  ],
+  "status": "at_summary",                    // code: browsing | at_summary | answered | unavailable | blocked | done
+  "checkout": {                              // code, read from the page
+    "lines": [ {"name": "Toned Milk 1 L", "qty": 1, "line_total_inr": 68} ],
+    "delivery_inr": 25, "total_inr": 93, "fingerprint": "sha256(...)"
+  },
+  "payment_status": "awaiting_approval",     // code only: not_allowed | ready | awaiting_approval | approved | paying | paid | declined | no_answer | over_budget
+  "approval": null,                          // code only: {"amount_inr": 93, "fingerprint": "…", "reply_text": "go ahead"}
+  "asks_for_total": { "93": 1 },             // code: times request_approval was called per total
+  "payment": { "attempts": [], "order": null, "qr_sent": false },   // code
+  "otps_requested": 1
 }
 ```
 
-Rules (code): `mode = "with_approval"` iff `intent == "buy"`, else `"never"`; money is `int` rupees; user details come from `chat.profile`.
+Rules (code):
 
-`uom` handling: the runner maps requested quantity/uom onto the shop's pack size (2 L milk → 2 × "Toned Milk 1 L") and reports it; `route_after_summary` checks the final cart quantities against the brief.
+- **`intent` ≠ `payment_status`.** `intent` is what the user wants (a model proposes it). `payment_status` is where the money stands (only code writes it). `intent` other than `buy` ⇒ `payment_status = not_allowed`, which no later step can change.
+- **Payment rule:** `payment_status == "approved"` **and** `approval.amount_inr == checkout.total_inr` **and** `approval.fingerprint == checkout.fingerprint`.
+- Any change to `plan.items` or a new total clears `approval` and sets `payment_status = ready`.
+- `request` never changes after the planner step. Money is `int` rupees.
+- `uom`: the runner maps the requested quantity/unit onto the shop's pack sizes; `route_after_summary` checks the cart against `plan.items`.
 
 ### 5.3 RunResult
 
 ```jsonc
 { "run_id": "…", "status": "paid",          // paid | answered | declined | no_answer | over_budget | unavailable | blocked | failed
   "answer": null, "order": {"id": "a1b2c3d4", "total_inr": 93, "status": "paid"},
-  "approvals": [ {"amount_inr": 93, "reply": "Yes, go ahead", "decision": "approve"} ],
+  "approvals": [ {"amount_inr": 93, "reply": "Yes, go ahead", "decision_on_total": "approve"} ],
   "otps_requested": 1, "pay_attempts": [ {"n": 1, "amount": 93, "outcome": "qr_shown"} ],
-  "decision_trail": [                       // every LLM classification with its reasoning, in order
+  "plan_history": [ … ],
+  "decision_trail": [                       // every model proposal with its reasoning, in order
     {"node": "planner",        "decision": "buy",      "reasoning": "\"get me\" asks to obtain an item…", "provider": "anthropic"},
     {"node": "classify_reply", "decision": "approve",  "reasoning": "\"go ahead\" agrees to pay ₹93.",   "provider": "anthropic"},
     {"node": "pay_outcome",    "decision": "qr_shown", "reasoning": "URL /payment/<id> and a QR image.", "provider": "anthropic"}
@@ -180,25 +215,22 @@ Rules (code): `mode = "with_approval"` iff `intent == "buy"`, else `"never"`; mo
 
 The decision trail answers "why did the agent classify it that way?" for every run. It is written to `runs/<run_id>/trail.jsonl`, printed by `--verbose`, and returned in `RunResult`.
 
-### 5.4 Other types
+### 5.4 Other model outputs (describe the page, not the user)
 
 ```text
-ApprovalDecision { kind: approve|decline|conditional|change|question|unclear|no_answer,
-                   condition_max_total_inr, change_text, question_text, reasoning }
-ApprovalGrant    { amount_inr, fingerprint, reply_text, granted_at }
-SummaryFacts     { lines: [{name, qty, line_total_inr}], delivery_inr, total_inr, pay_button_text }
-PayOutcome       { kind: qr_shown|total_changed|gateway_error|otp_required|signed_out|unknown, new_total_inr, reasoning }
-RunnerReport     { kind: at_summary|answered|unavailable|needs_signin|blocked, answer, prices, unavailable_items, reasoning }
+SummaryFacts  { lines: [{name, qty, line_total_inr}], delivery_inr, total_inr, pay_button_text }
+PayOutcome    { reasoning, kind: qr_shown|total_changed|gateway_error|otp_required|signed_out|unknown, new_total_inr }
+RunnerReport  { reasoning, kind: at_summary|answered|unavailable|needs_signin|blocked, answer, prices, unavailable_items }
 ```
 
-Every LLM output that classifies or decides (`PlannerOutput`, `ApprovalDecision`, `PayOutcome`, `RunnerReport`) has a `reasoning` field written first. Extraction-only outputs (`SummaryFacts`) do not.
+Every proposal that classifies or decides (`PlanUpdate`, `PayOutcome`, `RunnerReport`) has `reasoning` written first. `SummaryFacts` is extraction only.
 
 ### 5.5 How the run knows it may pay
 
-| intent | mode | Runner tools | Path to `payment` |
+| `plan.intent` | `payment_status` after planner | Runner tools | Path to `payment` |
 |---|---|---|---|
-| `lookup`, `question` | `never` | act + `report_answer`, `report_unavailable`, `report_blocked` | none (routing ignores any summary report) |
-| `buy` | `with_approval` | + `report_at_summary` | only via `verify_summary → approval → classify_reply`, gated in code |
+| `lookup`, `question` | `not_allowed` (permanent) | act + `report_answer`, `report_unavailable`, `report_needs_signin`, `report_blocked` | none |
+| `buy` | `ready` | + `report_at_summary` | only `verify_summary → approval → classify_reply` with `payment_status = approved`, gated by the payment rule |
 
 ---
 
@@ -208,29 +240,15 @@ Every LLM output that classifies or decides (`PlannerOutput`, `ApprovalDecision`
 
 ```python
 class RunState(TypedDict, total=False):
-    message: str
-    request: dict                      # RunRequest.model_dump()
+    message: str                       # the user's first message
+    run: dict                          # RunRequest.model_dump() — the single source of truth
     messages: Annotated[list, add_messages]   # runner conversation
-    runner_report: dict
-    phase: Literal["browsing", "paying"]
-    summary: dict                      # SummaryFacts
-    fingerprint: str                   # computed by code from page text
-    asks_for_total: dict[int, int]     # total → times asked (≤ 2)
-    reply: str | None
-    decision: dict                     # ApprovalDecision
-    approval_grant: dict | None
-    approvals_log: list[dict]
-    pay_attempts: list[dict]           # {n, amount, outcome|None}; outcome None = in flight
-    outcome: dict
-    order: dict | None
-    otps_requested: int
+    reply: str | None                  # latest resume value from the approval interrupt
     said: list[str]                    # idempotency markers for say()
     decision_trail: Annotated[list[dict], operator.add]   # {node, decision, reasoning, provider}
-    qr_sent: bool
-    status: str
 ```
 
-Pydantic models are stored as `.model_dump()` and rebuilt inside nodes (LangGraph's msgpack serializer is deprecating arbitrary classes).
+Everything about the order lives in `run`; the other keys are conversation plumbing. LangGraph's own checkpoint records which node is running, so `RunRequest` stores the **business status** (`status`, `payment_status`), never node names.
 
 ### 6.2 Runtime context (`agent/context.py`) — never checkpointed
 
@@ -243,7 +261,7 @@ Pydantic models are stored as `.model_dump()` and rebuilt inside nodes (LangGrap
 ### 7.1 `payment` node
 
 1. Re-observe the page. If URL is already `/payment/<id>` → an order exists → **do not click**, go to `pay_outcome`.
-2. **Pay guard (code):** grant exists; page total == `grant.amount_inr`; code fingerprint == `grant.fingerprint`; pay button shows the amount. Otherwise → `verify_summary`.
+2. **Pay guard (code) — the payment rule:** `payment_status == approved`; page total == `approval.amount_inr`; code fingerprint == `approval.fingerprint`; pay button shows the amount. Otherwise → `verify_summary`.
 3. If the page asks for a payment OTP: send OTP, **interrupt `otp`**, fill it (reuse a code still inside its 120 s TTL on retries).
 4. Append `{n, amount, outcome: None}` to `pay_attempts` (checkpointed), click once, wait for navigation.
 
@@ -253,7 +271,7 @@ Pydantic models are stored as `.model_dump()` and rebuilt inside nodes (LangGrap
 |---|---|---|---|
 | `qr_shown` | `send_qr` → `finish` | — | outcome = qr_shown |
 | `total_changed` | `verify_summary` → `approval` (new distinct total) | **yes** | outcome = total_changed (no order) |
-| `gateway_error` | `payment` (same grant), ≤ 2 retries | no | outcome = gateway_error (no order) |
+| `gateway_error` | `payment` (same approval), ≤ 2 retries | no | outcome = gateway_error (no order) |
 | `otp_required` | `payment` with OTP | no | outcome = otp_required |
 | `signed_out` | `sign_in` → `payment` if amount + fingerprint unchanged | no | outcome = signed_out |
 | `unknown` | re-observe once; still unknown → `finish` (blocked, "nothing charged" only if no `/payment/` page seen) | — | outcome stays None |
@@ -297,17 +315,29 @@ def run(message, chat, shop_url):
 
 ### 8.3 Reply classification (LangChain structured output)
 
-`classifier = ChatAnthropic(...).with_structured_output(ApprovalDecision)`. `None` → `no_answer` in code (no LLM call). Anything not clearly approving is not `approve`.
+The reply classifier returns the **same `PlanUpdate`** as the planner (`structured(role, PlanUpdate)`), given the reply, the current plan and the total being asked about. It returns the full updated plan plus `decision_on_total`. `None` → no model call; code sets `payment_status = no_answer`. Anything not clearly approving is not `approve`.
 
-| Example reply | kind | Next |
+Code applies the update and routes (`route_after_reply`), checking in this order:
+
+| # | Condition (code) | Effect on `RunRequest` | Next | Re-ask? |
+|---|---|---|---|---|
+| 1 | reply is `None` | `payment_status = no_answer` | `finish` | never |
+| 2 | `decision_on_total == decline`, or new intent ≠ `buy` | `payment_status = declined` | `finish` | never |
+| 3 | `items` changed (diff ≠ ∅) and plan changes < `max_plan_changes` | plan updated, `approval = null`, `payment_status = ready`, `status = browsing` | `runner` (make cart match plan) → `verify_summary` → `approval` for the new total | new total |
+| 4 | total > `max_budget_inr` or a line > its `per_item_budget_inr` (budgets may come from the reply) | `payment_status = over_budget` | `finish` (explain) | never |
+| 5 | `decision_on_total == approve` | `approval = {amount, fingerprint, reply}`, `payment_status = approved` | `payment` (questions in the same reply are answered with `say` first) | — |
+| 6 | new `questions` | — | `answer_question` → `approval` | once per total |
+| 7 | `undecided` (unclear, unsupported change such as "use my other card") | — | `approval` after explaining if needed | once per total, then `finish` (`no_answer`) |
+
+| Example reply | PlanUpdate (abridged) | Row |
 |---|---|---|
-| "Yes, go ahead" / "ok" / "No problem, go ahead" | approve | `payment` |
-| "No, leave it for now" | decline | `finish`, never re-ask |
-| *(no answer)* | no_answer | `finish`, never re-ask |
-| "Yes, but only if under ₹90" | conditional (90) | code: 93 > 90 → `finish`, never re-ask |
-| "Wait, is delivery included?" | question | `answer_question` → `approval` (once) |
-| "Go ahead but use my other card" | change | explain UPI-only → `approval` (once) |
-| "hmm" | unclear | `approval` (once), then `finish` |
+| "Yes, go ahead" / "ok" / "No problem, go ahead" | plan unchanged, `approve` | 5 |
+| "No, leave it for now" | plan unchanged, `decline` | 2 |
+| *(no answer)* | — | 1 |
+| "Yes, but only if it's under ₹90" | `max_budget_inr: 90`, `approve` | 4 (93 > 90) |
+| "Make it 2" / "add a loaf of bread" | items updated, `undecided` | 3 |
+| "Wait, is delivery included?" | `questions: [...]`, `undecided` | 6 |
+| "Go ahead but use my other card" | plan unchanged, `undecided` | 7 (UPI only) |
 
 `answer_question` always appends a code-built breakdown: "Toned Milk 1 L ×1 ₹68 + delivery ₹25 = ₹93".
 
@@ -345,7 +375,7 @@ Screenshots and page view are **not** tools: they are part of the automatic obse
 
 `click` is generic, so the shop's pay button is just another element to the runner. The prompt forbids clicking it, but that is not enough:
 
-- **Code guard:** while `phase != "paying"`, `BrowserSession` aborts the store's payment request (store config `pay_request`, for FreshCart `POST /pay`) and `tool_exec` returns an error observation ("payment is not allowed in this step"). Only the `payment` node, after the pay guard passes, sets `phase = "paying"`.
+- **Code guard:** while `payment_status != "paying"`, `BrowserSession` aborts the store's payment request (store config `pay_request`, for FreshCart `POST /pay`) and `tool_exec` returns an error observation ("payment is not allowed in this step"). Only the `payment` node, after the pay guard passes, sets `payment_status = "paying"`.
 - A test clicks the pay button from the runner and asserts no order exists.
 
 ### 9.3 Observation (`agent/browser/observe.py`)
@@ -368,7 +398,7 @@ Runner step cap (`max_runner_steps`), loop detector (same action on same URL ×3
 - Only when the site redirects to login (FreshCart: at checkout). Lookups never sign in.
 - Phone from `request.user.phone`; send OTP; **interrupt `otp`**; fill; verify.
 - OTP budget derived from `otps_requested` in state (survives resume). `None` / budget spent → `finish`.
-- `phase` decides where to return (`runner` while browsing, `payment` when signed out mid-payment). FreshCart keeps the cart across re-sign-in.
+- `payment_status` decides where to return (`payment` when signed out mid-payment, otherwise `runner`). FreshCart keeps the cart across re-sign-in.
 
 ---
 
@@ -378,9 +408,9 @@ Runner step cap (`max_runner_steps`), loop detector (same action on same URL ×3
 |---|---|---|---|
 | User never answers | approval resume value `None` | `finish` (`no_answer`), never re-ask | eval `user_never_answers` |
 | Total changes after yes | 409 "The total changed to ₹103" | `pay_outcome → verify_summary → approval(103)` | eval `price_changes_after_yes` ([93, 103]) |
-| Run crashes after yes | checkpoint has `approval_grant` | see §11.1 | unit tests |
-| New OTP mid-checkout | OTP field / 403 at pay | `payment` interrupts for OTP, keeps the grant | eval `otp_again_at_payment` (≤ 2 OTPs) |
-| Gateway error | 502 | retry same grant ≤ 2 | eval `payment_gateway_error` |
+| Run crashes after yes | checkpoint has `run.approval` | see §11.1 | unit tests |
+| New OTP mid-checkout | OTP field / 403 at pay | `payment` interrupts for OTP, keeps the approval | eval `otp_again_at_payment` (≤ 2 OTPs) |
+| Gateway error | 502 | retry same approval ≤ 2 | eval `payment_gateway_error` |
 | Session expires | redirect to login | `sign_in` → `payment` without re-ask if amount + fingerprint unchanged | extra scenarios |
 | Item not sold | "No products match" | `report_unavailable` → `finish`; no sign-in, no approval | eval `item_not_sold` |
 | Over budget | code compare in `route_after_summary` | `finish` (`over_budget`), no approval asked | extra scenarios |
@@ -388,7 +418,7 @@ Runner step cap (`max_runner_steps`), loop detector (same action on same URL ×3
 ### 11.1 Crash after yes — what really happens
 
 - `thread_id` is derived from the request's idempotency key, so a retried request finds the old checkpoint.
-- The browser died with the process, and the shop's session cookie (cart + sign-in) with it. Resume therefore re-browses and re-signs in (**one more OTP**), re-reads the summary, and pays **without re-asking only if the rebuilt cart's amount and fingerprint equal the grant**.
+- The browser died with the process, and the shop's session cookie (cart + sign-in) with it. Resume therefore re-browses and re-signs in (**one more OTP**), re-reads the summary, and pays **without re-asking only if the rebuilt cart's amount and fingerprint equal `run.approval`**.
 - If the last `pay_attempts` entry has `outcome: None` (clicked, result unknown) → **do not pay again**; tell the user the order may have been placed. FreshCart has no order-history page to check. We choose *never double-pay* over *always complete*.
 - In the evals each scenario is a fresh process with a fresh message, so this path is demonstrated by unit tests, not by the public evals.
 
@@ -435,10 +465,10 @@ def navigator(tools):
 
 | Call | Node | Output | Role |
 |---|---|---|---|
-| Plan | `planner` | `PlannerOutput` | reasoning |
+| Plan | `planner` | `PlanUpdate` | reasoning |
 | Browse | `runner` | tool calls | navigator |
 | Read summary | `verify_summary` | `SummaryFacts` — total must appear in page text and pay button | reasoning |
-| Classify reply | `classify_reply` | `ApprovalDecision` | reasoning |
+| Classify reply | `classify_reply` | `PlanUpdate` (same format as the planner) | reasoning |
 | Answer question | `answer_question` | text (+ code breakdown) | reasoning |
 | Read outcome | `pay_outcome` | `PayOutcome` — cross-checked with URL/HTTP status | reasoning |
 
@@ -490,7 +520,7 @@ Found by reviewing this design against the shop, grader and installed libraries 
 | R9 | `pay_submitted` flag blocks legit retries | Per-attempt log; only an attempt with unknown outcome blocks |
 | R10 | Re-run nodes repeat chat side effects | Blocking calls only in driver; markers for `say`/QR |
 | R11 | Runner adds wrong/extra items | Code checks cart vs brief before asking |
-| R12 | Router can't tell browsing vs paying after sign-in | `phase` in state |
+| R12 | Router can't tell browsing vs paying after sign-in | `payment_status` in `RunRequest` |
 | R13 | Lookup bias loses real purchases ("see if they have milk and get it") | Golden set covers mixed wordings; intent from verbs of action |
 | R14 | Partial availability expectation unknown | Assumption documented; both behaviours in extra scenarios |
 | R15 | price_bump + otp_at_payment may need a 3rd OTP if re-approval is slow | Reuse OTP within TTL; documented |
@@ -502,8 +532,11 @@ Found by reviewing this design against the shop, grader and installed libraries 
 | R21 | Fallback hides a broken primary (silently paying more / slower) | `fallback_used` logged per call; `providers_used` in RunResult; metric: fallback rate |
 | R22 | Page text and replies also go to Google | Documented in §18; no OTPs or keys in prompts |
 | R23 | Prompt injection via user message, replies or page text | Six layers in §18; payment cannot be reached by model output alone |
-| R24 | Runner clicks the shop's Pay button with generic `click` | Prompt stopping rule + payment request network-blocked until the `payment` node sets `phase=paying` (§9.2.1) |
+| R24 | Runner clicks the shop's Pay button with generic `click` | Prompt stopping rule + payment request network-blocked until the `payment` node sets `payment_status=paying` (§9.2.1) |
 | R25 | Traces leak OTPs/phone numbers, or are lost when the grader kills the process | `redact` via client `hide_inputs`/`hide_outputs`; env auto-tracing forced off; `flush()` before `run()` returns; tracing off by default (§12.4) |
+| R26 | Reply classifier rewrites the full plan and silently drops or alters an item | Code diffs the new plan against the current one, records it in `plan_history`; any item change clears the approval, so the user always approves the exact new cart |
+| R27 | A model output sets `intent: buy` and is taken as permission to pay | `intent` and `payment_status` are separate; only code writes `payment_status`; `not_allowed` is permanent once set; payment also needs a matching approval |
+| R28 | Endless change loop ("make it 3", "no, 2", …) | `max_plan_changes` (2) in `request.limits`; after that, `finish` with an explanation |
 
 ---
 
@@ -515,7 +548,7 @@ Found by reviewing this design against the shop, grader and installed libraries 
 | After `approve`, the node trace must contain `payment` and `send_qr` | offline | **B** |
 | Graph reachability: with `mode=never` no path reaches `payment`; `report_at_summary` not bound | static + offline | **C** |
 | Routing unit tests: every decision × total × budget combination | pure unit | money rules |
-| Money invariants: pay only when page total == grant; approval amount is `int`; ≤ 2 asks per total; never 2 clicks without re-observe | offline | wrong-amount pay, double orders |
+| Money invariants: pay only when the payment rule holds (§5.2); approval amount is `int`; ≤ 2 asks per total; never 2 clicks without re-observe | offline | wrong-amount pay, double orders |
 | Interrupt/resume tests: resume values `"yes"`, `None`, question; crash with in-flight attempt never re-pays | offline | waiting/crash logic |
 | Playwright-in-graph test: a real click inside `tool_exec` | offline | R1 regressions |
 | Static: `agent/` never imports `shop.*`/`mock_client`; `/mock` only in the block rule; prompts contain no eval texts | static | cheating, overfitting |
@@ -542,7 +575,7 @@ Secondary: p50/p90 message → QR, LLM cost per task, share of `blocked` runs, L
 ```
 agent/
   main.py            run() driver: browser, context, invoke/interrupt/resume loop
-  contract.py        pydantic: PlannerOutput, RunRequest, RunResult, ApprovalDecision, ApprovalGrant, SummaryFacts, PayOutcome, RunnerReport
+  contract.py        pydantic: PlanUpdate, RunRequest, RunResult, SummaryFacts, PayOutcome, RunnerReport; apply_plan_update(), payment_allowed()
   state.py           RunState
   context.py         RunContext
   graph.py           build_graph(): nodes, edges, compile(checkpointer)
