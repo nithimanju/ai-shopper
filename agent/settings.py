@@ -87,6 +87,10 @@ class Config(BaseModel):
     shop_url: str = Field("http://127.0.0.1:5050", validation_alias=_env("SHOPPER_SHOP_URL"))  # terminal demo only
     store_name: str | None = Field(None, validation_alias=_env("SHOPPER_STORE_NAME"))
     headless: bool = Field(True, validation_alias=_env("SHOPPER_HEADLESS"))
+    slow_mo_ms: int = Field(0, ge=0, validation_alias=_env("SHOPPER_SLOW_MO_MS"))
+    browser_timeout_ms: int = Field(15000, ge=1000, validation_alias=_env("SHOPPER_BROWSER_TIMEOUT_MS"))
+    pay_path: str = Field("/pay", validation_alias=_env("SHOPPER_PAY_PATH"))
+    allowed_hosts: Annotated[list[str], NoDecode] = Field([], validation_alias=_env("SHOPPER_ALLOWED_HOSTS"))
     runs_dir: Path = Field(Path("runs"), validation_alias=_env("SHOPPER_RUNS_DIR"))
 
     @field_validator("llm_primary", "llm_fallback", "reasoning_effort", "navigator_effort", "tracing",
@@ -95,7 +99,7 @@ class Config(BaseModel):
     def _lowercase_choices(cls, value: object) -> object:
         return value.strip().lower() if isinstance(value, str) else value
 
-    @field_validator("refusal_fallback_models", mode="before")
+    @field_validator("refusal_fallback_models", "allowed_hosts", mode="before")
     @classmethod
     def _split_list(cls, value: object) -> object:
         if isinstance(value, str):

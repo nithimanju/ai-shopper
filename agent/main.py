@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import sys
 from pathlib import Path
@@ -9,7 +10,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from agent.browser import BrowserPort, FakeBrowser  # noqa: E402
+from agent.browser import BrowserPort, BrowserSession, PlaywrightBrowser  # noqa: E402
 from agent.context import RunContext  # noqa: E402
 from agent.contract import idempotency_key, new_run_id, thread_id_for  # noqa: E402
 from agent.graph import build_graph  # noqa: E402
@@ -37,13 +38,14 @@ def run_with(message: str, chat: Any, shop_url: str, *, config: Config | None = 
     trace_settings = tracing.settings_from_config(config)
     graph_config = graph_run_config(config, run_id=run_id, thread_id=thread_id)
     try:
-        if browser is None:  # until the Playwright session (#5) implements BrowserPort
-            log.warning("No real browser yet: using an empty FakeBrowser store.")
-            browser = FakeBrowser.empty_store(shop_url)
-        ctx = RunContext(chat=chat, browser=browser, models=models or Models(config, run_id=run_id),
-                         shop_url=shop_url, run_id=run_id, config=config)
-        with tracing.session(trace_settings, thread_id):
-            state = build_graph().invoke({"message": message}, graph_config, context=ctx)
+        with contextlib.ExitStack() as stack:
+            if browser is None:  # one headless Chromium context for the whole run (failure A)
+                session = stack.enter_context(BrowserSession(shop_url, config))
+                browser = PlaywrightBrowser(session)
+            ctx = RunContext(chat=chat, browser=browser, models=models or Models(config, run_id=run_id),
+                             shop_url=shop_url, run_id=run_id, config=config)
+            with tracing.session(trace_settings, thread_id):
+                state = build_graph().invoke({"message": message}, graph_config, context=ctx)
         report = RunnerReport.model_validate(state["runner_report"]) if state.get("runner_report") else None
         chat.say(final_reply(RunRequest.model_validate(state["run"]), report))
         return state
@@ -90,10 +92,15 @@ def interim_reply(run: RunRequest) -> str:
     return f"Understood: you want me to {what}. I can't finish that yet, so nothing was ordered or paid."
 
 
+def demo_config(base: Config | None = None) -> Config:
+    """Demo: a visible browser. Slow-mo stays as configured (SHOPPER_SLOW_MO_MS)."""
+    return (base or get_settings()).model_copy(update={"headless": False})
+
+
 if __name__ == "__main__":
     from chat import TerminalChat
 
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-    settings = get_settings()
-    terminal = TerminalChat(shop_url=settings.shop_url)
-    run(terminal.ask("Hi! What can I do for you?"), terminal, settings.shop_url)
+    config = demo_config()
+    terminal = TerminalChat(shop_url=config.shop_url)
+    run_with(terminal.ask("Hi! What can I do for you?"), terminal, config.shop_url, config=config)

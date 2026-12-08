@@ -355,6 +355,17 @@ The runner never touches Playwright directly. It works through `BrowserPort` (`a
 - `FakeBrowser` (`agent/browser/fake.py`) is a scripted in-memory store (search → results → cart → checkout/payment summary, a login page when sign-in is required, "No products match", Pay always blocked). It drives the offline runner tests and the live runner test, and stands in for the real browser in `run()` until #5.
 - The Playwright session (#5/#6) implements the same five methods; nothing above the port changes.
 
+### 9.0.1 Real browser: BrowserSession and PlaywrightBrowser (#5, #6)
+
+- **`BrowserSession`** (`agent/browser/session.py`): a context manager, one per `run()`. It starts Playwright and one Chromium **context**, so cookies and storage never carry between runs (failure A). Headless by default (`SHOPPER_HEADLESS`); `python -m agent.main` runs headed with `SHOPPER_SLOW_MO_MS` for the demo. Everything runs on the thread that created it (sync Playwright).
+- **Route guard** (one handler on the context, checked in order):
+  1. a `/mock` path is refused with a visible "not available to the agent" page (the grader's endpoints are never reachable from the agent);
+  2. a request to a host other than the shop (plus `SHOPPER_ALLOWED_HOSTS`) is **aborted**, so page scripts cannot fetch other sites;
+  3. a POST to `SHOPPER_PAY_PATH` while `allow_payment` is off returns a visible "Payment is not allowed in this step." page: no order is created (R24);
+  4. anything else continues.
+- **`PlaywrightBrowser`** (`agent/browser/playwright_browser.py`) implements `BrowserPort` on top of the session. `observe()` runs `dom.js` in the page: it tags visible interactive elements with `data-shopper-id`, returns roles, names, nearby context and errors, and skips hidden inputs. Actions use only ids from the latest observation; stale ids, missing elements and Playwright errors come back as `BrowserActionError` messages.
+- **Verified:** 139 offline tests run real Chromium against a local FreshCart; `price_check_never_pays` passes on the real shop.
+
 ### 9.1 Loop
 
 `runner` (ChatAnthropic `.bind_tools(tools_for(intent), parallel_tool_calls=False)`) ⇄ `tool_exec` (our own node). After **every** action `tool_exec` returns a fresh observation automatically — the model never acts on a stale page and never spends a turn just to look.

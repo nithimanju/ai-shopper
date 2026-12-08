@@ -215,6 +215,25 @@ def test_navigator_returns_tool_call_message():
     assert "cache_control" in str(sent[-1].content)  # rolling breakpoint on the newest message
 
 
+def test_cache_writes_counted_when_split_by_lifetime():
+    from agent.llm.llm import _usage
+
+    split = AIMessage(content="", usage_metadata={"input_tokens": 10, "output_tokens": 2, "total_tokens": 12,
+                      "input_token_details": {"cache_creation": 0, "ephemeral_5m_input_tokens": 5257,
+                                              "ephemeral_1h_input_tokens": 0, "cache_read": 0}})
+    plain = AIMessage(content="", usage_metadata={"input_tokens": 1, "output_tokens": 1, "total_tokens": 2,
+                      "input_token_details": {"cache_creation": 300, "cache_read": 40}})
+    assert _usage(split)["cache_write_tokens"] == 5257
+    assert _usage(plain) == {"input_tokens": 1, "output_tokens": 1, "cache_read_tokens": 40, "cache_write_tokens": 300}
+
+
+def test_demo_config_is_headed_and_keeps_slow_mo():
+    from agent.main import demo_config
+
+    cfg = demo_config(Config.model_validate({"SHOPPER_SLOW_MO_MS": "250", "SHOPPER_HEADLESS": "true"}))
+    assert cfg.headless is False and cfg.slow_mo_ms == 250
+
+
 def test_logger_writes_jsonl(tmp_path):
     logger = llm.JsonlLLMLogger("r_test", root=tmp_path)
     logger.record(provider="anthropic", cache_read_tokens=10)
