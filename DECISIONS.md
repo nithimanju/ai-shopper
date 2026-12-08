@@ -1,0 +1,212 @@
+# Decision log
+
+Every significant design decision, recording **what the AI proposed**, **what the human decided**, and **why**. This is the record for the review call question *"which LLM decisions did you override, and why?"* and feeds the AI usage report (issue #19).
+
+- **AI** = Claude Code (Opus 5.5) acting as architect / planner in this repo.
+- **Human** = Nithin (owner).
+- **Outcome:** `Accepted` (AI proposal kept), `Overridden` (human replaced it), `Merged` (human design + AI corrections), `AI-found` (issue the AI discovered and fixed after verification).
+
+New entries go at the bottom; superseded entries are never deleted — mark them `Superseded by D-xx`.
+
+---
+
+## Summary
+
+| ID | Date | Decision | Outcome |
+|---|---|---|---|
+| D-01 | 2026-12-04 | LLM provider: Anthropic API | Accepted |
+| D-02 | 2026-12-04 | Build in `ai-shopper`, starter as first commit | Accepted |
+| D-03 | 2026-12-04 | Own browser loop, code-owned payment (no Browser Use) | Accepted |
+| D-04 | 2026-12-08 | Re-plan for deadline day | Overridden (human chose a task backlog instead) |
+| D-05 | 2026-12-08 | Task tracking: GitHub Project, `AI-Shopper-NN` series, Backlog status | Overridden / extended by human |
+| D-06 | 2026-12-08 | Python 3.11 via uv inside WSL Ubuntu | AI-found |
+| D-07 | 2026-12-08 | Orchestration: LangGraph + LangChain instead of plain Python | **Overridden** |
+| D-08 | 2026-12-08 | Graph shape: planner → runner (tools) → payment with human interrupt | **Merged** |
+| D-09 | 2026-12-08 | Approval wait: LangGraph `interrupt()` + driver loop | **Overridden** |
+| D-10 | 2026-12-08 | Planner schema: intent buy/lookup/question, budgets, uom | **Overridden** (extended) |
+| D-11 | 2026-12-08 | Runner tools and automatic observation | **Merged** |
+| D-12 | 2026-12-08 | Own `tool_exec` node instead of `ToolNode` | AI-found (verified) |
+| D-13 | 2026-12-08 | Crash recovery via checkpointer, honest limits | AI-found (supersedes custom journal) |
+| D-14 | 2026-12-08 | Code-computed cart fingerprint; budgets and routing in code | AI-found |
+| D-15 | 2026-12-08 | Documentation set: ARCHITECTURE.md, DECISIONS.md, CLAUDE.md | Human |
+| D-16 | 2026-12-08 | Gemini as fallback LLM provider next to Claude | **Overridden** (extends D-01) |
+| D-17 | 2026-12-08 | Prompts by role, `reasoning` in every classification, strict output examples, `goal_text` removed | **Overridden** (human requirements) |
+| D-18 | 2026-12-08 | Prompt-injection handling in prompts and code | Human request, AI-designed layers |
+| D-19 | 2026-12-08 | Worker (runner) prompt + network block on the shop's pay request | Human request, AI-found risk |
+| D-20 | 2026-12-08 | No `injection_suspected` output field | **Overridden** |
+| D-21 | 2026-12-08 | Master prompt: one place for common rules, role only in role prompts | **Overridden** (human design) |
+
+---
+
+## D-01 · LLM provider
+
+- **AI proposed:** Anthropic API (recommended), alternatives Bedrock, OpenAI.
+- **Human decided:** Anthropic API.
+- **Why:** strongest tool use for browser agents; simplest SDK; no AWS setup.
+- **Consequence:** `ANTHROPIC_API_KEY` in the WSL shell only; models configurable by env.
+
+## D-02 · Repository layout
+
+- **AI proposed:** copy the starter into `C:\dev\ai-shopper`; first commit = untouched starter.
+- **Human decided:** accepted; created `nithimanju/ai-shopper` on GitHub.
+- **Why:** reviewers see only our diff on top of the starter.
+
+## D-03 · Browser agent approach
+
+- **AI proposed:** own LLM loop with code-owned payment; rejected Browser Use / Stagehand.
+- **Human decided:** accepted.
+- **Why:** autonomous agent libraries decide when to click "pay"; that conflicts with the core requirement (payment only after a bound approval). Fewer dependencies to defend.
+- **Note:** the loop is now implemented as LangGraph nodes (D-07), but the principle stands.
+
+## D-04 · Deadline re-plan
+
+- **AI proposed:** on 8 Dec (deadline day) a compressed one-day plan plus asking the recruiter for an extension.
+- **Human decided:** rejected the plan exit; asked for a modular task backlog in GitHub Projects first.
+- **Why (human):** wanted granular, independent tasks to drive execution.
+
+## D-05 · Task tracking
+
+- **AI proposed:** draft items in Project 10 with Status `Todo`.
+- **Human decided:** prefix every task `AI-Shopper-NN`; convert drafts to real issues in `nithimanju/ai-shopper`; status `Backlog` (option added).
+- **Why (human):** traceable series naming; real issues link to PRs.
+
+## D-06 · Runtime environment
+
+- **AI found:** the grader uses POSIX-only calls (`os.killpg`, `pass_fds`, `start_new_session`) → WSL required; Ubuntu 26.04 ships only Python 3.14, too new for `playwright==1.49.1`'s greenlet.
+- **Decision:** WSL2 Ubuntu + Python 3.11.18 via uv; venv in `~/.venvs/ai-shopper`, linked as `.venv`; pytest cache disabled on `/mnt/c`; LF line endings via `.gitattributes`.
+
+## D-07 · Orchestration framework — **human override**
+
+- **AI proposed:** plain-Python `CheckoutStateMachine` + thin Anthropic SDK wrapper (`llm.py`) + custom JSONL journal. Rationale: fewest dependencies, every transition visible in one file, easy to defend.
+- **Human decided:** use **LangGraph** for the run and **LangChain** for model calls.
+- **Why (human):** industry-standard agent orchestration; explicit graph; built-in interrupts and checkpointing; relevant to the role.
+- **AI's response / conditions kept:** routing functions stay plain Python and own every money decision; payment is a node, never a tool; LangGraph-specific risks verified and mitigated (D-12, D-13, R7, R8).
+- **Trade-off accepted:** more dependencies and abstraction to explain; Playwright objects must stay out of state.
+
+## D-08 · Graph shape — **merged**
+
+- **AI proposed (first LangGraph version):** nodes `plan → navigate (subgraph) → sign_in → verify_summary → ask_approval → classify_reply → pay → read_pay_outcome → send_qr → finish`, approval asked synchronously inside a node.
+- **Human proposed:**
+  > user chat → planner → intent (buy, lookup, question), max-budget, items {name, qty, uom, per-item-budget}, user details {name, phone}. First node planner, then runner node. Runner has tools like click, scroll, take screenshot, view, fill. Then the payment node with human interruption; after payment the node goes to end.
+- **Decision (merged):** human naming and shape — `planner → runner ⇄ tool_exec → … → approval (interrupt) → payment → END` — plus AI-added return paths that the must-pass scenarios need:
+  - `sign_in` node (the shop requires OTP sign-in at checkout);
+  - `verify_summary` (code-checked total, fingerprint, budgets, cart vs brief) before approval;
+  - `classify_reply` branches: no / no answer / condition → `finish`; question → `answer_question` → `approval`;
+  - `pay_outcome` loops: total changed → new approval (must-pass `price_changes_after_yes`); gateway error / OTP → `payment`; signed out → `sign_in`;
+  - `finish` node for final message and `RunResult`;
+  - lookup/question intents route `runner → finish` in code.
+- **Why:** "payment → END" covers only the happy path; 6 of 12 public scenarios need the extra branches.
+
+## D-09 · How the run waits for approval — **human override**
+
+- **AI proposed:** node calls `chat.request_approval()` synchronously (grader's chat API blocks), production note about async.
+- **Human decided:** human interruption in the payment step.
+- **Decision:** LangGraph `interrupt()` in a dedicated `approval` node; `run()` is a driver loop: `invoke → __interrupt__ → chat.request_approval(int total) → invoke(Command(resume={"reply": reply}))` (wrapped — see M9), same process, browser and thread. OTP uses the same mechanism.
+- **AI conditions:** interrupt node has no side effects before `interrupt()` (LangGraph re-runs it on resume); blocking chat calls only in the driver; requires a checkpointer (`InMemorySaver` for evals).
+- **Why better than the AI's version:** identical code path for evals and production (only the driver changes); testable resume values.
+
+## D-10 · Planner output schema — **human override (extended)**
+
+- **AI proposed:** `intent: purchase|lookup`, `items[{query, quantity, size_hint}]`, single `max_total_inr`.
+- **Human decided:** `intent: buy|lookup|question`, `max_budget`, `items[{name, qty, uom, per_item_budget}]`, `user {name, phone}`.
+- **Decision:** adopted the human schema, with AI conditions:
+  - `payment.mode` derived in code (`buy → with_approval`, else `never`);
+  - user details filled by code from `chat.profile`, not produced by the LLM;
+  - budgets compared in code (`route_after_summary`), not by the model;
+  - `uom` mapped by the runner to pack sizes; code checks final quantities.
+
+## D-11 · Runner tools — **merged**
+
+- **Human proposed:** click, scroll, take screenshot, view, fill.
+- **AI review:** screenshot/view as tools cost a model turn and allow acting on stale pages; the runner also needs a way to say where it ended.
+- **Decision:** tools `click`, `fill`, `scroll`, `goto`, `report_answer`, `report_unavailable`, `report_blocked`, `report_at_summary` (buy only). Screenshot + page view are delivered automatically as the observation after every action.
+
+## D-12 · `tool_exec` instead of `ToolNode` — AI-found, verified
+
+- **Finding:** experiment on langgraph 1.2.25 — `ToolNode` executes tool calls on worker threads (even a single call); Playwright's sync API is bound to its creating thread → every click would fail. Graph nodes run on the main thread.
+- **Decision:** own `tool_exec` node, sequential, main thread; `parallel_tool_calls=False`; a test performs a real Playwright click inside the graph.
+
+## D-13 · Crash recovery — AI-found (supersedes custom JSONL journal)
+
+- **First AI design:** custom journal with `pay_submitted` flag; claimed resume would "pay with the existing approval".
+- **Review findings:** the browser session (cart + sign-in cookie) dies with the process; each eval is a new process; a single flag blocks legitimate retries after 409/502.
+- **Decision:** LangGraph checkpointer keyed by `sha256(idempotency_key)`; per-attempt `pay_attempts[{n, amount, outcome}]`; an attempt with unknown outcome → never re-pay; resume re-browses and pays without re-asking only if the rebuilt cart matches the grant. Limits stated honestly in ARCHITECTURE.md §11.1.
+
+## D-14 · What the LLM may never decide — AI-found
+
+- **Finding:** fingerprint built from LLM-extracted lines could differ between reads → false re-approval → wrong `approval_amounts`.
+- **Decision:** code computes fingerprint and totals from page text; LLM never decides payment mode, user details, budgets, fingerprints or routing. Question answers get a code-appended ₹ breakdown (eval checks "25").
+
+## D-15 · Documentation set
+
+- **Human decided:** maintain `ARCHITECTURE.md` (how), `DECISIONS.md` (why / who decided), `CLAUDE.md` (instructions for AI sessions and shared LLM request context).
+- **Rule:** any change to design updates ARCHITECTURE.md and adds a D-entry here in the same commit.
+
+## D-16 · Gemini as fallback provider — **human override (extends D-01)**
+
+- **AI proposed (D-01):** a single provider (Anthropic), models configurable by env.
+- **Human decided:** "let's make the gemini as a fallback so claude and gemini both can be used in the project."
+- **Decision:** Claude stays primary; Gemini is the fallback through LangChain `with_fallbacks`, for both structured-output calls and the runner's tool calls. Provider order is configurable (`SHOPPER_LLM_PRIMARY`, `SHOPPER_LLM_FALLBACK`), so Gemini can also run as primary.
+- **AI conditions:**
+  - fallback fires only on provider errors (rate limit, overload, 5xx, timeout, connection, auth) and after one failed repair of invalid structured output — not on answers we merely dislike;
+  - sticky per run after 2 primary failures (no provider flip-flop inside one runner conversation);
+  - prompts stay provider-neutral; all money rules stay in code, so behaviour differences can't change what is paid;
+  - golden sets and public evals are run with Gemini as primary to prove the fallback works;
+  - `provider` / `fallback_used` logged per call.
+- **Verified offline (langchain-google-genai 4.5.4, langchain-core 1.9.2):** `with_structured_output(...).with_fallbacks(...)` and `bind_tools(..., parallel_tool_calls=False).with_fallbacks(...)` build for both providers; a failing Claude call falls through to Gemini.
+- **Trade-offs accepted:** a second key and bill; behaviour differences between models (R19); page text also sent to Google (R22).
+
+## D-17 · Prompt structure, reasoning, output format, goal_text — **human override**
+
+- **AI proposed:** planner prompt written as topic sections; output schema enforced only by `with_structured_output` ("the prompt explains fields, does not ask for raw JSON"); a free-text `goal_text` field; `rationale` only on the reply classifier.
+- **Human decided:** "make the prompt to be role wise, and why goal_text is needed? and make sure to return the reasoning of llm for why it made the decision or classification after the planner … include the output structure into the prompt so the llm outputs in the proper format with strict examples."
+- **Decision:**
+  - prompts organised by role: `# Role`, `# Task`, `# Decision rules`, `# Output format`, `# Examples`;
+  - exact output object (field order, types, `null`/`[]` rules) plus full JSON examples in the prompt, on top of schema enforcement — helps both Claude and Gemini give the same shape;
+  - `reasoning` field, written first, on every classifying output (`PlannerOutput`, `ApprovalDecision`, `PayOutcome`, `RunnerReport`); collected in a `decision_trail` (state, `runs/<run_id>/trail.jsonl`, `RunResult`). Code never branches on it;
+  - **`goal_text` removed** — the AI could not justify it: the runner works from structured `intent`/`items`/`questions`, and a model-written summary is another place for invented details.
+- **Trade-off accepted:** a few more output tokens per call.
+
+## D-18 · Prompt injection — human request, AI-designed layers
+
+- **Human decided:** "Make sure to handle the prompt injection in the prompt."
+- **AI added:** prompt rules alone are not a defence, so six layers (ARCHITECTURE §18): prompt rules with a worked injection example; code strips/escapes our delimiter tags and caps length; an `injection_suspected` flag (removed by D-20; `reasoning` notes ignored text instead); structured output only; capability limits (no pay tool, money rules in code); code checks on model claims (totals on page, cart vs brief, user approves exact total).
+- **Tests:** golden sets include injection messages (#15); a guard test feeds a fake closing tag and checks it is escaped (#14).
+
+## D-19 · Worker (runner) prompt — human request, AI-found risk
+
+- **Human decided:** "make a worker agent prompt also."
+- **Decision:** `agent/prompts/runner.md`, same structure as the planner: Role (browser worker: no talking to the user, no sign-in, no paying), Task per intent, Decision rules (finding items, quantity → packs, cart check, stopping rules, reading the page), untrusted page content, exact one-tool-call-per-turn format with every tool's arguments, and examples including an injected product description.
+- Every tool takes a one-sentence `reasoning`; a new `report_needs_signin` tool lets the runner hand sign-in to the `sign_in` node.
+- **AI-found while writing it:** generic `click` could press the shop's Pay button — a prompt rule is not a control. Added a code guard: the store's payment request is aborted by the browser session until the `payment` node sets `phase = "paying"` (ARCHITECTURE §9.2.1, risk R24), with a test.
+
+## D-20 · No injection flag — **human override**
+
+- **AI proposed (D-18):** `injection_suspected: bool` in planner and reply-classifier outputs, logged as a metric.
+- **Human decided:** "do not require a injection_suspected output."
+- **Decision:** field removed from schemas, prompts and examples. Prompts still tell the model to ignore injected text and to mention it briefly in `reasoning`; the other injection layers are unchanged.
+- **Trade-off accepted:** no structured injection metric; detection relies on the reasoning text and logs.
+
+## D-21 · Master prompt — **human design**
+
+- **AI proposed:** `_shared.md` prepended to every system message, starting with its own "You are one step…" identity line; injection, money-format and output rules also repeated inside each role prompt.
+- **Human decided:** "There are two places we defined roles is it ok…"; then "see what are the overlap between shared and agent specific prompt and remove the overlap from the specific prompt … move to shared prompt and rename the shared prompt to master prompt"; and "the Role section above is yours. Do only that job. are not required remove this".
+- **Decision:** `agent/prompts/_master.md` holds the context and every common rule (no paying; facts only from the site, never estimated; whole-rupee money; untrusted tags and injection; output discipline; reasoning). Role prompts define the role once in `# Role`, include `{master_prompt}` right after it, and keep only role-specific rules (planner: ignore injected intent/budget, fall back to `question`; runner: product text is data, stay on the store site). No identity line in the master prompt.
+
+---
+
+## AI mistakes caught (for the AI usage report)
+
+| # | What the AI got wrong | How it was caught | Fix |
+|---|---|---|---|
+| M1 | Sprint plan dated for 4 Dec while executing on 8 Dec | Date check at plan exit | Re-plan (D-04) |
+| M2 | Assumed `ToolNode` was safe with sync Playwright | Experiment | D-12 |
+| M3 | Stated graph recursion limit "≈ 60" without setting it; default is effectively unbounded | Experiment (1,000 steps, no error) | Explicit limits (R7) |
+| M4 | Cart fingerprint from LLM output | Design review | D-14 |
+| M5 | Overstated crash-resume ("pay with existing approval") | Design review vs. shop session model | D-13 |
+| M6 | Single `pay_submitted` flag conflicting with retries | Design review | D-13 |
+| M7 | PowerShell → WSL quoting failures in setup commands | Command errors | Scripts in files |
+| M8 | Second Backlog-option update created a new option id | Verification query | Re-applied status to all items |
+| M9 | Driver sketch resumed with `Command(resume=reply)`; crashes when reply is `None` (no answer) | Experiment on langgraph 1.2.25 | Wrap resume value `{"reply": reply}` (R18) |
+| M10 | Added a `goal_text` field without a consumer that needed it | Human asked "why is goal_text needed?" | Removed (D-17) |
+| M11 | Earlier designs said "no pay tool exists" but missed that generic `click` can press the shop's Pay button | Writing the runner prompt | Network block until `phase=paying` (D-19, R24) |
