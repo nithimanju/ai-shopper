@@ -9,6 +9,29 @@ from pydantic import BaseModel, Field
 from agent.schemas.common import STRICT, Rupees
 
 
+class Element(BaseModel):
+    """One interactive element the runner can act on, addressed by `id`."""
+
+    model_config = STRICT
+
+    id: int = Field(ge=1)
+    role: str
+    name: str
+    context: str = ""
+
+
+class Observation(BaseModel):
+    """What the runner sees of the current page — docs/ARCHITECTURE §9.3."""
+
+    model_config = STRICT
+
+    url: str
+    title: str = ""
+    text: str = ""
+    elements: list[Element] = Field(default_factory=list)
+    errors: list[str] = Field(default_factory=list)
+
+
 class RunnerReport(BaseModel):
     model_config = STRICT
 

@@ -361,11 +361,14 @@ class ScriptedChatModel(BaseChatModel):
 
 
 def fake_models(primary: Iterable[Any], fallback: Iterable[Any] | None = None, *, role: Role = "reasoning",
-                prompt_cache: bool = True) -> Models:
-    """Models backed by scripted replies. `primary` plays Anthropic, `fallback` plays Google."""
+                prompt_cache: bool = True, navigator: Iterable[Any] | None = None) -> Models:
+    """Models backed by scripted replies. `primary` plays Anthropic, `fallback` plays Google, for `role`.
+    `navigator` (optional) scripts the Anthropic navigator model when `role` is reasoning (planner + runner tests)."""
     config = Config.model_validate({"SHOPPER_PROMPT_CACHE": prompt_cache,
                                     "SHOPPER_LLM_FALLBACK": "google" if fallback is not None else "none"})
     chat_models = {("anthropic", role): ScriptedChatModel(script=list(primary), calls=[])}
     if fallback is not None:
         chat_models[("google", role)] = ScriptedChatModel(script=list(fallback), calls=[])
+    if navigator is not None:
+        chat_models[("anthropic", "navigator")] = ScriptedChatModel(script=list(navigator), calls=[])
     return Models(config, chat_models=chat_models, check_keys=False)
