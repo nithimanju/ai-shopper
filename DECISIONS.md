@@ -37,6 +37,8 @@ New entries go at the bottom; superseded entries are never deleted — mark them
 | D-21 | 2026-12-08 | Master prompt: one place for common rules, role only in role prompts | **Overridden** (human design) |
 | D-22 | 2026-12-08 | LangSmith tracing for debugging (opt-in, redacted) | **Overridden** |
 | D-23 | 2026-12-08 | One `RunRequest` holds the run; planner and reply share `PlanUpdate`; `intent` ≠ `payment_status` | **Merged** (human design, AI conditions) |
+| D-24 | 2026-12-08 | Prompt caching on the Claude branch; LLM factory corrections for 5.5 models | Human request, AI-found corrections |
+| D-25 | 2026-12-08 | `agent/settings.py` from `.env`; no hardcoded config; tests isolated from `.env` | Human |
 
 ---
 
@@ -227,6 +229,22 @@ New entries go at the bottom; superseded entries are never deleted — mark them
 - **Why better:** one object to read and test; routing reads one place; item changes become supported; same public-eval behaviour.
 - **Trade-offs accepted:** the reply classifier must repeat the whole plan (more tokens, guarded by the code diff); the runner must handle a non-empty cart mid-run.
 
+## D-24 · Prompt caching + LLM factory corrections — human request, AI-found corrections
+
+- **Human decided:** plan issue #3 "with the prompt caching".
+- **Decision:** `agent/llm.py` adds Claude prompt caching (ARCHITECTURE §12.1.1): one breakpoint on the system prompt (covers tools + system), a rolling breakpoint on the runner's newest message, 5-minute TTL, markers added only on the Anthropic branch so prompts stay provider-neutral; prefix stability enforced by tests; cache tokens logged per call.
+- **AI-found while planning (claude-api skill + offline payload checks):** the issue's spec would have broken every Claude call on the 5.5 models — `temperature=0` and forced `tool_choice` both return 400. Fixed: no temperature on Claude; structured output through native `output_config.format`; `parallel_tool_calls=False` maps to `auto` + `disable_parallel_tool_use`. Effort fixed per role (`low` reasoning, `medium` navigator).
+- **Deviation from the issue's sketch:** fallback is a small own chain instead of LangChain `with_fallbacks`, so the breaker, the one-shot repair retry, refusal handling and per-call logging live in one tested place. Reasoning role defaults to `claude-haiku-5-5` (the cheaper planner/reply model chosen at project start), gated by the golden sets in #15.
+- **Not yet verified live:** model ids and real cache hits (`pytest -m live`; `GOOGLE_API_KEY` is not set, so Gemini ids are unverified).
+
+## D-25 · Central settings — human
+
+- **AI had:** defaults scattered as constants (`llm.py` models/effort/tokens, `tracing.py` project, `contract.py` limits) and direct `os.environ` reads.
+- **Human decided:** "Add a settings.py file which takes the value from .env and loads the configs, so no hardcoded and configs come from the settings." Then: "make sure setting test and other test does not have access to .env."
+- **Decision:** `agent/settings.py` (`pydantic-settings`): one `Config` model with every setting and its default; `Settings` reads process env > `.env` > defaults (empty values fall back to defaults; secrets as `SecretStr`); `load_settings(mapping)` for explicit overrides. `llm.py`, `tracing.py` and `contract.py` read from it. `.env.example` lists every setting; tests enforce that and that `agent/` has no direct env reads. `tests/conftest.py` disables `.env` and strips config variables for every non-live test.
+- **Verified:** full suite passes with a deliberately invalid `.env` and bad exported variables present.
+- **Follow-up (human: "do we need LLMSettings as we already bring all from settings.py?"):** removed `LLMSettings`. Role helpers (`model_for`, `effort_for`, `max_tokens_for`, `cache_control`) live on `Config`; `Models(config)` resolves the usable primary/fallback and checks keys. One config type across the project.
+
 ---
 
 ## AI mistakes caught (for the AI usage report)
@@ -244,3 +262,4 @@ New entries go at the bottom; superseded entries are never deleted — mark them
 | M9 | Driver sketch resumed with `Command(resume=reply)`; crashes when reply is `None` (no answer) | Experiment on langgraph 1.2.25 | Wrap resume value `{"reply": reply}` (R18) |
 | M10 | Added a `goal_text` field without a consumer that needed it | Human asked "why is goal_text needed?" | Removed (D-17) |
 | M11 | Earlier designs said "no pay tool exists" but missed that generic `click` can press the shop's Pay button | Writing the runner prompt | Network block until `phase=paying` (D-19, R24) |
+| M12 | Issue #3 specified `temperature=0` and LangChain's default structured output (forced `tool_choice`) — both 400 on Claude 5.5 models | claude-api skill + offline payload inspection while planning caching | No temperature; `output_config.format`; payload tests (D-24, R29) |

@@ -428,38 +428,55 @@ Runner step cap (`max_runner_steps`), loop detector (same action on same URL ×3
 
 ### 12.1 Providers: Claude primary, Gemini fallback
 
-Both providers sit behind one factory in `agent/llm.py`; nodes never import a provider class.
+Both providers sit behind `agent/llm.py`; nodes get a per-run `Models` object from `RunContext.models` and never import a provider class.
 
 ```python
-def provider_model(provider, role):           # agent/llm.py
-    if provider == "anthropic":
-        return ChatAnthropic(model=env_model("ANTHROPIC", role), temperature=0, max_retries=2, timeout=60)
-    return ChatGoogleGenerativeAI(model=env_model("GOOGLE", role), temperature=0, max_retries=2, timeout=60)
-
-def structured(role, schema):                 # primary → fallback, same schema
-    p, f = providers()                        # from SHOPPER_LLM_PRIMARY (default anthropic), SHOPPER_LLM_FALLBACK (default google)
-    return provider_model(p, role).with_structured_output(schema).with_fallbacks(
-        [provider_model(f, role).with_structured_output(schema)], exceptions_to_handle=PROVIDER_ERRORS)
-
-def navigator(tools):
-    p, f = providers()
-    return provider_model(p, "navigator").bind_tools(tools, parallel_tool_calls=False).with_fallbacks(
-        [provider_model(f, "navigator").bind_tools(tools, parallel_tool_calls=False)], exceptions_to_handle=PROVIDER_ERRORS)
+models = make_models(run_id)                       # settings from env, a ProviderBreaker, a JsonlLLMLogger
+plan = models.structured("reasoning", PlanUpdate).invoke(load_prompt("planner").format_messages(...))
+step = models.navigator(tools_for(intent)).invoke(runner_messages)   # AIMessage, ≤ 1 tool call
 ```
+
+| Role | Claude (primary) | Effort | Gemini (fallback) | `max_tokens` |
+|---|---|---|---|---|
+| `reasoning` (planner, reply classifier, summary/outcome readers) | `claude-haiku-5-5` (golden sets in #15 decide; else `claude-sonnet-5-5`) | `low` | `gemini-2.5-flash` (unverified until a live check) | 4096 |
+| `navigator` (runner) | `claude-sonnet-5-5` | `medium` | `gemini-2.5-pro` (unverified) | 8192 |
+
+**Claude request settings** (verified offline against the payload langchain-anthropic 1.9.0 builds):
+- **No `temperature`** — the 5.5 models reject non-default sampling values with a 400. Gemini uses `temperature=0`.
+- **Structured output via native `output_config.format`** (`json_schema` from `anthropic.transform_schema`), **never forced `tool_choice`** (`any`/`tool` is a 400 on the 5.5 models). Gemini uses `response_mime_type="application/json"` + `response_json_schema`.
+- Runner: `bind_tools(..., parallel_tool_calls=False)` → `tool_choice: {type: auto, disable_parallel_tool_use: true}`.
+- `reasoning_effort` fixed per role (adaptive thinking stays on); changing it mid-run would invalidate the cache.
+- `claude-sonnet-5-5` / `claude-opus-5-5`: server-side refusal fallback (`betas=["server-side-fallback-2026-07-01"]`, `fallbacks: "default"`). A refusal that still comes back is raised as `RefusalError` → Gemini is tried.
+- `max_retries=2`, `timeout=60`.
+
+All values below come from `agent/settings.py` (`pydantic-settings`): process environment > repo `.env` > defaults. `.env.example` documents every setting; nothing else in `agent/` reads the environment.
 
 | Setting | Default | Meaning |
 |---|---|---|
 | `SHOPPER_LLM_PRIMARY` | `anthropic` | Provider tried first (`anthropic` \| `google`) |
 | `SHOPPER_LLM_FALLBACK` | `google` | Provider used when the primary fails; `none` disables fallback |
-| `SHOPPER_ANTHROPIC_REASONING_MODEL` / `_NAVIGATOR_MODEL` | `claude-sonnet-5-5` | Claude model ids (verify in #3) |
-| `SHOPPER_GOOGLE_REASONING_MODEL` / `_NAVIGATOR_MODEL` | set in #3 after a live check | Gemini model ids |
-| `ANTHROPIC_API_KEY`, `GOOGLE_API_KEY` | env only | A missing fallback key disables the fallback with a startup warning, not an error |
+| `SHOPPER_ANTHROPIC_{REASONING,NAVIGATOR}_MODEL` | see table | Claude model ids |
+| `SHOPPER_GOOGLE_{REASONING,NAVIGATOR}_MODEL` | see table | Gemini model ids |
+| `SHOPPER_{REASONING,NAVIGATOR}_EFFORT` | `low` / `medium` | Claude effort per role |
+| `SHOPPER_PROMPT_CACHE` | `on` | `off` sends no cache markers |
+| `ANTHROPIC_API_KEY`, `GOOGLE_API_KEY` | env only | Missing primary key → `LLMConfigError` at startup; missing fallback key → warning, fallback disabled |
 
-**When the fallback fires** (`PROVIDER_ERRORS`): rate limit / overloaded (429, 529), server errors (5xx), timeouts and connection errors, auth errors. It does **not** fire on a model's *answer* (e.g. a wrong classification) — that is handled by the same validation and code checks for both providers. A structured-output validation failure gets one repair retry on the same provider, then falls back.
+**When the fallback fires** (`is_provider_error`): Anthropic rate limit, 5xx/overloaded, timeout, connection and auth errors; Google `ServerError` and 401/403/408/429; `RefusalError`; `StructuredOutputError` (output still invalid after **one repair retry on the same provider**). It never fires on a model's *answer* or on our own bugs (those raise).
 
-**Sticky per run:** after the primary fails twice in one run, the run's `RunContext` switches to the fallback for all remaining calls (circuit breaker). This avoids flip-flopping providers inside one runner conversation, whose tool-call history is provider-neutral in LangChain (`AIMessage.tool_calls`) but best kept on one model.
+**Sticky per run:** `ProviderBreaker` opens after 2 primary failures in one run; every later call goes straight to the fallback (no provider flip-flop inside a runner conversation).
 
-**Logged:** every call records `provider`, `model`, `fallback_used` in `runs/<run_id>/llm.jsonl`; `RunResult` carries `providers_used`.
+**Logged:** each call writes `provider, model, role, fallback_used, latency_ms, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens` to `runs/<run_id>/llm.jsonl`.
+
+### 12.1.1 Prompt caching
+
+Every run resends the same long system prompts (planner ≈ 2–3K tokens; runner ≈ 2K plus tool schemas, 10–30 calls per run), so the stable prefix is cached on Claude.
+
+- **Claude only:** `add_cache_markers` runs on the Anthropic branch just before the request; prompts stay provider-neutral and Gemini never receives `cache_control` (Gemini caches stable prefixes implicitly; explicit `cached_content` is skipped — small prompts, extra lifecycle code).
+- **Breakpoints:** 1 on the last system block (caches `tools + system`, the order Claude renders them); the runner adds a **rolling** breakpoint on the newest message each turn, so turn *n* reads turns 1…*n−1* from cache. 2 of the 4 allowed breakpoints are used.
+- **TTL:** default 5 minutes — calls in a run are seconds apart and eval scenarios run back to back; the 1-hour TTL (2× write) buys nothing here.
+- **Prefix stability rules** (tested in `tests/test_prompts.py`): only per-config values (`store_name`, `max_steps`) may appear in a system prompt; plan JSON, observations, messages and replies live in user/tool messages; tool order is fixed per intent; JSON inside prompts is dumped with sorted keys; model and effort never change mid-run.
+- **Thresholds:** minimum cacheable prefix is 512 tokens on Sonnet 5.5 / Haiku 5.5; both prompts are above it. Cache reads cost 0.05× input on Sonnet 5.5; writes 1.25×.
+- **Check it works:** `cache_read_tokens > 0` on the second call in `llm.jsonl` (live test `test_live_models_and_prompt_cache`). Zero across repeated calls means something volatile entered the prefix.
 
 ### 12.2 Calls
 
@@ -475,8 +492,8 @@ def navigator(tools):
 ### 12.3 Rules for both providers
 
 - **Never from the LLM:** payment mode, user details, cart fingerprint, budget comparisons, routing.
-- Prompts are versioned `ChatPromptTemplate`s in `agent/prompts/`. Every prompt defines its role in `# Role` and then includes the master prompt `agent/prompts/_master.md` via `{master_prompt}` (no-pay/no-invent rules, whole-rupee money, untrusted-data and injection rules, output discipline, reasoning). Call settings: `temperature=0`, explicit `max_tokens`, `max_retries=3`, `timeout=60`.
-- Local JSONL callback logs model, latency and tokens to `runs/<run_id>/llm.jsonl`; LangSmith traces are opt-in (§12.4).
+- Prompts are versioned `ChatPromptTemplate`s in `agent/prompts/`. Every prompt defines its role in `# Role` and then includes the master prompt `agent/prompts/_master.md` via `{master_prompt}` (no-pay/no-invent rules, whole-rupee money, untrusted-data and injection rules, output discipline, reasoning). Call settings: §12.1 (no temperature on Claude, explicit `max_tokens`, `max_retries=2`, `timeout=60`).
+- `JsonlLLMLogger` logs provider, model, latency, tokens and cache tokens to `runs/<run_id>/llm.jsonl`; LangSmith traces are opt-in (§12.4).
 - Prompts are provider-neutral (no Claude- or Gemini-specific syntax); the same templates go to both.
 - Tests use a fake chat model returning scripted `AIMessage`s; a fallback test makes the fake primary raise a provider error and asserts the fallback answered.
 - Golden sets (#15) and the public evals (#16) run once with `SHOPPER_LLM_PRIMARY=google` so the fallback path is proven, not assumed.
@@ -537,6 +554,8 @@ Found by reviewing this design against the shop, grader and installed libraries 
 | R26 | Reply classifier rewrites the full plan and silently drops or alters an item | Code diffs the new plan against the current one, records it in `plan_history`; any item change clears the approval, so the user always approves the exact new cart |
 | R27 | A model output sets `intent: buy` and is taken as permission to pay | `intent` and `payment_status` are separate; only code writes `payment_status`; `not_allowed` is permanent once set; payment also needs a matching approval |
 | R28 | Endless change loop ("make it 3", "no, 2", …) | `max_plan_changes` (2) in `request.limits`; after that, `finish` with an explanation |
+| R29 | Claude request rejected (400) for `temperature` or forced `tool_choice` on 5.5 models | No temperature on Claude; structured output via `output_config.format`; payload tests in `tests/test_llm.py` |
+| R30 | Prompt cache silently never hits (volatile text in the prefix) | Prefix-stability tests; `cache_read_tokens` logged per call; live cache test |
 
 ---
 
@@ -580,6 +599,7 @@ agent/
   context.py         RunContext
   graph.py           build_graph(): nodes, edges, compile(checkpointer)
   routing.py         route_after_runner / _summary / _reply / _outcome / _sign_in (pure, unit-tested)
+  settings.py        all configuration (env + .env, defaults in one place; see .env.example)
   llm.py             provider factory (Claude primary, Gemini fallback), circuit breaker, logging callback, fake model for tests
   nodes/             planner.py runner.py tool_exec.py sign_in.py verify_summary.py approval.py
                      classify_reply.py answer_question.py payment.py pay_outcome.py send_qr.py finish.py

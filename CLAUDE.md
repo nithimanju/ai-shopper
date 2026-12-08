@@ -11,6 +11,8 @@ Grocery-buying agent (Tipstat take-home): the user approves the exact total once
 - Payment mode, budgets, cart fingerprint and routing to payment are plain Python, never LLM output or tools.
 - Don't edit starter files (`shop/`, `chat.py`, `evals/run.py`, `evals/agent_host.py`, `evals/fake_user.py`, `evals/scenarios.json`).
 - Models come only from `agent/llm.py` (Claude primary, Gemini fallback).
+- Configuration comes only from `agent/settings.py` (env + `.env`); no hardcoded values or `os.environ` reads elsewhere. A new setting goes in `Config` and `.env.example` together (a test enforces it).
+- Offline tests never read `.env` or exported keys (`tests/conftest.py`); only `live` tests do.
 - Secrets only in env vars; never log, checkpoint or commit OTPs or keys.
 
 ## Code comments

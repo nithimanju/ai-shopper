@@ -1,6 +1,5 @@
 """LangSmith tracing: off by default, opt-in, redacted. Offline except the `live` test."""
 
-import os
 import time
 import uuid
 
@@ -78,13 +77,14 @@ def test_run_config_with_tracing_uses_redacting_client():
 
 @pytest.mark.live
 def test_live_trace_is_redacted():
-    if not os.environ.get("LANGSMITH_API_KEY"):
-        pytest.skip("LANGSMITH_API_KEY not set")
+    if not tracing.settings_from_env().enabled:
+        pytest.skip("set SHOPPER_TRACING=langsmith and LANGSMITH_API_KEY")
     from langchain_core.runnables import RunnableLambda
 
-    project = os.environ.get("LANGSMITH_PROJECT", tracing.DEFAULT_PROJECT)
+    from agent.settings import load_settings
+    project = load_settings().langsmith_project
     marker = uuid.uuid4().hex[:8]
-    config = tracing.run_config(tracing.TracingSettings(True, project, "enabled"), run_id=marker, thread_id=marker)
+    config = tracing.run_config(tracing.settings_from_env(), run_id=marker, thread_id=marker)
     RunnableLambda(lambda text: f"echo {text}").invoke("otp 482913 for 9000000001", config=config)
     tracing.flush()
     assert tracing.trace_url(config)

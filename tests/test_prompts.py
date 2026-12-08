@@ -1,0 +1,42 @@
+"""Prompt files load as LangChain templates with the master prompt inserted once."""
+
+import json
+import re
+
+import pytest
+
+from agent.llm import load_prompt
+
+VARS = {"planner": {"store_name", "message"}, "runner": {"store_name", "max_steps", "plan_json", "observation"}}
+
+
+@pytest.mark.parametrize("name", sorted(VARS))
+def test_prompt_renders_with_master_prompt_once(name):
+    template = load_prompt(name)
+    assert set(template.input_variables) == VARS[name]
+    system, user = template.format_messages(**{v: "X" for v in VARS[name]})
+    assert system.type == "system" and user.type == "human"
+    assert system.content.count("# Rules for every step") == 1
+    assert len(re.findall(r"^You are ", system.content, flags=re.M)) == 1
+    assert "{{" not in system.content and "{master_prompt}" not in system.content
+
+
+@pytest.mark.parametrize("name", sorted(VARS))
+def test_system_prompt_is_stable_across_inputs(name):
+    """Cache prefix: only the user message may change with the input."""
+    template = load_prompt(name)
+    base = {v: "same" for v in VARS[name]}
+    first = template.format_messages(**base)
+    fixed_per_config = {"store_name", "max_steps"}
+    varying = {**base, **{v: f"different {v}" for v in VARS[name] - fixed_per_config}}
+    second = template.format_messages(**varying)
+    assert first[0].content == second[0].content
+    assert first[1].content != second[1].content
+
+
+def test_planner_examples_are_valid_json():
+    system = load_prompt("planner").format_messages(store_name="S", message="m")[0].content
+    examples = [b for b in re.findall(r"```json\n(.*?)```", system, flags=re.S) if '"string"' not in b]
+    assert len(examples) >= 5
+    for block in examples:
+        assert list(json.loads(block))[0] == "reasoning"

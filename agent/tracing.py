@@ -6,12 +6,13 @@ import logging
 import os
 import re
 from collections.abc import Iterable, Mapping, MutableMapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
+
+from agent.settings import load_settings
 
 log = logging.getLogger(__name__)
 
-DEFAULT_PROJECT = "ai-shopper"
 RUN_NAME = "ai-shopper-run"
 REDACTED = "[redacted]"
 
@@ -27,15 +28,18 @@ class TracingSettings:
     enabled: bool
     project: str
     reason: str
+    api_key: str | None = field(default=None, repr=False)
 
 
-def settings_from_env(env: Mapping[str, str] = os.environ) -> TracingSettings:
-    project = env.get("LANGSMITH_PROJECT") or DEFAULT_PROJECT
-    if env.get("SHOPPER_TRACING", "").strip().lower() != "langsmith":
+def settings_from_env(env: Mapping[str, str] | None = None) -> TracingSettings:
+    """`env=None`: process environment + `.env` via agent.settings."""
+    config = load_settings(env)
+    project = config.langsmith_project
+    if config.tracing != "langsmith":
         return TracingSettings(False, project, "SHOPPER_TRACING is not 'langsmith'")
-    if not env.get("LANGSMITH_API_KEY"):
+    if not config.langsmith_api_key or not config.langsmith_api_key.get_secret_value():
         return TracingSettings(False, project, "LANGSMITH_API_KEY is not set")
-    return TracingSettings(True, project, "enabled")
+    return TracingSettings(True, project, "enabled", config.langsmith_api_key.get_secret_value())
 
 
 def disable_auto_tracing(env: MutableMapping[str, str] = os.environ) -> None:
@@ -72,7 +76,7 @@ def run_config(
         from langchain_core.tracers.langchain import LangChainTracer
         from langsmith import Client
 
-        client = Client(hide_inputs=redact, hide_outputs=redact)
+        client = Client(api_key=settings.api_key, hide_inputs=redact, hide_outputs=redact)
         config["callbacks"] = [LangChainTracer(project_name=settings.project, client=client)]
     return config
 
