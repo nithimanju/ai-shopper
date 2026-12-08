@@ -26,7 +26,7 @@ Branch per task, `AI-Shopper-NN:` commit prefix. Don't push, open PRs or merge w
 ```bash
 source .venv/bin/activate    # rebuild: bash scripts/setup_wsl.sh
 pytest
-pytest -m live               # needs ANTHROPIC_API_KEY, GOOGLE_API_KEY
+pytest -m live               # needs ANTHROPIC_API_KEY, GOOGLE_API_KEY, LANGSMITH_API_KEY
 python -m evals.run
 python -m shop.app
 SHOPPER_HEADLESS=0 python -m agent.main
@@ -41,3 +41,4 @@ From PowerShell, run WSL commands from a script file (`wsl -d Ubuntu -- bash scr
 - `Command(resume=None)` crashes; resume with `{"reply": value}`.
 - An interrupted node re-runs from its start on resume; nothing with side effects before `interrupt()`.
 - Store dicts, not pydantic objects, in graph state.
+- Tracing: enable with `SHOPPER_TRACING=langsmith`, never `LANGSMITH_TRACING=true` (bypasses redaction). Call `agent.tracing.flush()` before `run()` returns; the grader kills the process right after.

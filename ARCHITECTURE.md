@@ -446,11 +446,30 @@ def navigator(tools):
 
 - **Never from the LLM:** payment mode, user details, cart fingerprint, budget comparisons, routing.
 - Prompts are versioned `ChatPromptTemplate`s in `agent/prompts/`. Every prompt defines its role in `# Role` and then includes the master prompt `agent/prompts/_master.md` via `{master_prompt}` (no-pay/no-invent rules, whole-rupee money, untrusted-data and injection rules, output discipline, reasoning). Call settings: `temperature=0`, explicit `max_tokens`, `max_retries=3`, `timeout=60`.
-- Local JSONL callback logs model, latency and tokens to `runs/<run_id>/llm.jsonl`; LangSmith tracing off by default.
+- Local JSONL callback logs model, latency and tokens to `runs/<run_id>/llm.jsonl`; LangSmith traces are opt-in (§12.4).
 - Prompts are provider-neutral (no Claude- or Gemini-specific syntax); the same templates go to both.
 - Tests use a fake chat model returning scripted `AIMessage`s; a fallback test makes the fake primary raise a provider error and asserts the fallback answered.
 - Golden sets (#15) and the public evals (#16) run once with `SHOPPER_LLM_PRIMARY=google` so the fallback path is proven, not assumed.
 - **No keyword rules** for intent or replies.
+
+### 12.4 LangSmith tracing (debugging)
+
+**Purpose:** faster development and debugging. Each run appears in LangSmith as one trace you can open visually: the LangGraph node path (`planner → runner ⇄ tool_exec → … → finish`), every LLM call with its prompt, structured output, `reasoning`, latency, tokens and provider, every tool call with its result, and interrupts/resumes.
+
+**Module:** `agent/tracing.py`
+
+| Function | What it does |
+|---|---|
+| `settings_from_env()` | Opt-in: on only with `SHOPPER_TRACING=langsmith` **and** `LANGSMITH_API_KEY`; project from `LANGSMITH_PROJECT` (default `ai-shopper`) |
+| `disable_auto_tracing()` | Forces `LANGSMITH_TRACING` / `LANGCHAIN_TRACING_V2` off: LangChain's env-driven tracer would send traces without our redaction |
+| `redact()` | Replaces 6+ digit runs (OTPs, phone numbers) and `otp` / `phone` / `api_key` / `password` / `token` fields with `[redacted]`; prices (≤ 5 digits) stay |
+| `run_config()` | `run_name`, `tags`, `metadata` (`run_id`, `thread_id`, `intent`, `provider`, `fallback_used`, store) and, when enabled, a `LangChainTracer` on a `Client(hide_inputs=redact, hide_outputs=redact)` |
+| `trace_url()` | Link to the run in the LangSmith UI |
+| `flush()` | `wait_for_all_tracers()` — the grader kills the agent process right after `run()` returns, so pending traces would be lost |
+
+**Driver wiring (#12):** `run()` merges `run_config(...)` into the graph config (callbacks propagate to every node, model and tool call), prints `trace_url()` at the end of the demo / `--verbose` run, and calls `flush()` in a `finally`.
+
+**Off by default:** evals, CI and the graders' machines run with no key and send nothing.
 
 ---
 
@@ -484,6 +503,7 @@ Found by reviewing this design against the shop, grader and installed libraries 
 | R22 | Page text and replies also go to Google | Documented in §18; no OTPs or keys in prompts |
 | R23 | Prompt injection via user message, replies or page text | Six layers in §18; payment cannot be reached by model output alone |
 | R24 | Runner clicks the shop's Pay button with generic `click` | Prompt stopping rule + payment request network-blocked until the `payment` node sets `phase=paying` (§9.2.1) |
+| R25 | Traces leak OTPs/phone numbers, or are lost when the grader kills the process | `redact` via client `hide_inputs`/`hide_outputs`; env auto-tracing forced off; `flush()` before `run()` returns; tracing off by default (§12.4) |
 
 ---
 
@@ -557,6 +577,7 @@ Unchanged starter files: `shop/`, `chat.py`, `evals/run.py`, `evals/agent_host.p
 | Browser | **Playwright** + Chromium | 1.49.1 | Required; WSLg for the visible demo browser |
 | Fake shop | Flask (starter) | 3.0.3 | Given |
 | Tests | pytest + fake chat model + golden sets | 8.3.3 | Offline-first guards |
+| Tracing | **LangSmith** (`langsmith`) via `LangChainTracer` | 0.16.10 | Visual traces of graph runs for debugging; opt-in, redacted |
 
 ---
 
@@ -565,7 +586,7 @@ Unchanged starter files: `shop/`, `chat.py`, `evals/run.py`, `evals/agent_host.p
 - `/mock/*` blocked in the browser; agent never imports shop internals.
 - Fresh browser context per run.
 - OTPs and API keys never logged, checkpointed or committed; `.env`, `runs/`, `*.db` are git-ignored.
-- LangSmith off by default (it would send page text to a third party).
+- LangSmith tracing is opt-in (§12.4). When on, page text, prompts and replies go to LangSmith; OTPs, phone numbers and secret fields are redacted by the client before sending, and LangChain's unredacted env-driven tracer is forced off.
 - Page text and user replies go to Anthropic, and to Google when the fallback fires. OTPs and keys never enter prompts.
 
 ### Prompt injection
