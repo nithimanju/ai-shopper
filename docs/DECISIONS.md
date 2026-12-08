@@ -42,6 +42,7 @@ New entries go at the bottom; superseded entries are never deleted — mark them
 | D-26 | 2026-12-08 | Local tracing with Arize Phoenix in Docker (LangSmith kept as optional cloud backend) | Human choice after AI research |
 | D-27 | 2026-12-08 | Code layout: DTOs in `agent/schemas/`, `llm/`, `utils/`, `graph/` packages; docs in `docs/` | Human |
 | D-28 | 2026-12-08 | Runner node + tools before the browser session, behind a `BrowserPort` with a `FakeBrowser` | Merged (human order, AI condition) |
+| D-29 | 2026-12-09 | Browser session (#5) and DOM observation (#6) built together, real FreshCart behind `BrowserPort` | Accepted (human choice) |
 
 ---
 
@@ -275,6 +276,13 @@ New entries go at the bottom; superseded entries are never deleted — mark them
 
 ---
 
+## D-29 · Browser session and observation together — accepted
+
+- **Human decided:** build #5 (BrowserSession) and #6 (page observation) together, so `run()` drives the real FreshCart. The alternative was #5 alone with the fake store kept until #6.
+- **Why:** the last real run told the user milk wasn't sold, because the agent was searching an empty fake store. Doing both at once removes that gap in one step.
+- **AI-found while testing:** a guard that **fulfils** a cross-origin request with a 403 looks like a successful fetch to the page's own script; the guard now **aborts** other hosts. `/mock` and the payment block still answer with a visible reason, so the runner can explain them.
+- **Trade-off accepted:** the browser tests take about 30 s, because they drive real Chromium.
+
 ## AI mistakes caught (for the AI usage report)
 
 | # | What the AI got wrong | How it was caught | Fix |
@@ -292,3 +300,5 @@ New entries go at the bottom; superseded entries are never deleted — mark them
 | M11 | Earlier designs said "no pay tool exists" but missed that generic `click` can press the shop's Pay button | Writing the runner prompt | Network block until `phase=paying` (D-19, R24) |
 | M12 | Issue #3 specified `temperature=0` and LangChain's default structured output (forced `tool_choice`) — both 400 on Claude 5.5 models | claude-api skill + offline payload inspection while planning caching | No temperature; `output_config.format`; payload tests (D-24, R29) |
 | M13 | Redaction regex masked digit runs inside ids/hashes (session id) | Phoenix session test failed | Only standalone 6+ digit runs are masked (D-26) |
+| M14 | Route guard fulfilled cross-origin requests with a 403, which looked like success to page scripts | Browser test: a page fetch to another host returned 'reached' | Abort other hosts instead (D-29) |
+| M15 | Cache writes logged as 0: LangChain reports writes split by lifetime, my logger read only the total | Run log showed cache reads with zero writes | Sum all cache-write fields (fixed in `_usage`, tested) |

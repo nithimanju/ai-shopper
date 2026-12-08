@@ -154,8 +154,10 @@ class ProviderBreaker:
 def _usage(message: AIMessage) -> dict[str, int]:
     usage = message.usage_metadata or {}
     details = usage.get("input_token_details") or {}
+    # Anthropic splits cache writes by lifetime; LangChain then reports cache_creation as 0 (verified 2026-12-09).
+    writes = sum(details.get(k, 0) or 0 for k in ("cache_creation", "ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens"))
     return {"input_tokens": usage.get("input_tokens", 0), "output_tokens": usage.get("output_tokens", 0),
-            "cache_read_tokens": details.get("cache_read", 0) or 0, "cache_write_tokens": details.get("cache_creation", 0) or 0}
+            "cache_read_tokens": details.get("cache_read", 0) or 0, "cache_write_tokens": writes}
 
 
 # ---------------------------------------------------------------------------

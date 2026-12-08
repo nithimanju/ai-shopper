@@ -47,4 +47,5 @@ From PowerShell, run WSL commands from a script file (`wsl -d Ubuntu -- bash scr
 - `Command(resume=None)` crashes; resume with `{"reply": value}`.
 - An interrupted node re-runs from its start on resume; nothing with side effects before `interrupt()`.
 - Store dicts, not pydantic objects, in graph state.
+- Playwright (sync): every call on the thread that created the session. Route guards must `abort` other hosts; a `fulfill` with 403 looks like success to page scripts. Use `wait_for_load_state` after a click, not `wait_for_url` with a glob (the navigation may already be done).
 - Tracing: `SHOPPER_TRACING=phoenix` (local: `docker compose up -d phoenix`, UI http://localhost:6006) or `langsmith`; never `LANGSMITH_TRACING=true` (bypasses redaction). Phoenix 22 needs `PHOENIX_ENABLE_AUTH=false` or uploads get 401. Call `agent.tracing.flush()` before `run()` returns; the grader kills the process right after.
