@@ -7,8 +7,9 @@ payment_qr.png
 # Local secrets
 .env
 
-# Agent run journals and logs
+# Agent run logs and LangGraph checkpoints (runs/checkpoints.db)
 runs/
+*.db
 
 # Scratch eval outputs; the final public eval_results.json is a deliverable and is committed
 *_results.json
