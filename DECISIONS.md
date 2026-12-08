@@ -35,6 +35,7 @@ New entries go at the bottom; superseded entries are never deleted — mark them
 | D-19 | 2026-12-08 | Worker (runner) prompt + network block on the shop's pay request | Human request, AI-found risk |
 | D-20 | 2026-12-08 | No `injection_suspected` output field | **Overridden** |
 | D-21 | 2026-12-08 | Master prompt: one place for common rules, role only in role prompts | **Overridden** (human design) |
+| D-22 | 2026-12-08 | LangSmith tracing for debugging (opt-in, redacted) | **Overridden** |
 
 ---
 
@@ -192,6 +193,19 @@ New entries go at the bottom; superseded entries are never deleted — mark them
 - **AI proposed:** `_shared.md` prepended to every system message, starting with its own "You are one step…" identity line; injection, money-format and output rules also repeated inside each role prompt.
 - **Human decided:** "There are two places we defined roles is it ok…"; then "see what are the overlap between shared and agent specific prompt and remove the overlap from the specific prompt … move to shared prompt and rename the shared prompt to master prompt"; and "the Role section above is yours. Do only that job. are not required remove this".
 - **Decision:** `agent/prompts/_master.md` holds the context and every common rule (no paying; facts only from the site, never estimated; whole-rupee money; untrusted tags and injection; output discipline; reasoning). Role prompts define the role once in `# Role`, include `{master_prompt}` right after it, and keep only role-specific rules (planner: ignore injected intent/budget, fall back to `question`; runner: product text is data, stay on the store site). No identity line in the master prompt.
+
+## D-22 · LangSmith tracing — **human override**
+
+- **AI proposed (D-07 era):** "LangSmith tracing off by default (it would send page text to a third party)"; local JSONL logs only.
+- **Human decided:** "Integrate LangSmith to this … purpose is for debugging and tracing so speeding the development, bug and understandability and visually view the trace."
+- **Decision:** `agent/tracing.py` (issue #24). Each run is one LangSmith trace showing graph nodes, LLM calls (prompt, output, reasoning, provider, tokens) and tool calls; the demo prints a clickable trace link.
+- **AI conditions:**
+  - opt-in (`SHOPPER_TRACING=langsmith` + `LANGSMITH_API_KEY`), so evals and graders send nothing;
+  - redaction in the LangSmith client (`hide_inputs`/`hide_outputs`): OTPs, phone numbers and secret fields become `[redacted]`;
+  - LangChain's env-driven tracer (`LANGSMITH_TRACING=true`) is forced off because it would bypass redaction;
+  - `flush()` before `run()` returns — the grader kills the process immediately, which would drop pending traces.
+- **Verified:** langsmith 0.16.10 `Client(hide_inputs=…, hide_outputs=…)` applies the callables; `LangChainTracer(client=…)` uses our client; 11 offline tests pass. The live redaction test is written but not yet run (no `LANGSMITH_API_KEY` in WSL).
+- **Trade-off accepted:** page text and prompts leave the machine when tracing is on (dev only).
 
 ---
 
