@@ -358,6 +358,11 @@
               "minimum": 0,
               "title": "Amount",
               "type": "integer"
+            },
+            "refused": {
+              "default": false,
+              "title": "Refused",
+              "type": "boolean"
             }
           },
           "required": [
@@ -859,7 +864,8 @@
         "kind": {
           "enum": [
             "otp",
-            "approval"
+            "approval",
+            "restart"
           ],
           "title": "Kind",
           "type": "string"

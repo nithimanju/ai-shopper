@@ -386,12 +386,14 @@ No separate node (D-31; D-30 superseded). The playbook's `login` / `verify` sect
 | Item not sold | "No products match" | `report(unavailable)` → `finish`; no sign-in, no approval | eval `item_not_sold` |
 | Over budget | code compare in the `human` node before asking | `finish` (`over_budget`), no approval asked | extra scenarios |
 
-### 11.1 Crash after yes — what really happens
+### 11.1 Crash after yes — what really happens (`agent/graph/resume.py`, D-39)
 
-- `thread_id` is derived from the request's idempotency key, so a retried request finds the old checkpoint.
-- The browser died with the process, and the shop's session cookie (cart + sign-in) with it. Resume therefore re-browses and re-signs in (**one more OTP**), re-reads the summary, and pays **without re-asking only if the rebuilt cart's amount and fingerprint equal `run.approval`**.
-- If the last `pay_attempts` entry has `outcome: None` (clicked, result unknown) → **do not pay again**; tell the user the order may have been placed. FreshCart has no order-history page to check. We choose *never double-pay* over *always complete*.
-- In the evals each scenario is a fresh process with a fresh message, so this path is demonstrated by unit tests, not by the public evals.
+- `SHOPPER_CHECKPOINTER=sqlite` saves every step to `SHOPPER_CHECKPOINT_DB`; the default stays in-memory (the grader runs each scenario in a fresh process).
+- `thread_id` comes from the request's idempotency key (phone + shop + message), so calling `run()` again with the same message finds the saved run. A **finished** run is never resumed: the same words later start a new thread.
+- The browser died with the process, and the shop's session (cart, sign-in) with it. Resume continues at the runner with a `restart` memory line: rebuild the cart, sign in again (**one more OTP**), re-open the summary. The old approval is reused **only if the live total and fingerprint equal `run.approval`**; the pay guard enforces it, so no re-ask in the common case.
+- Every pay request that passes the guard is a `PaymentAttempt`; an attempt answered by an error page (gateway error, total changed) is marked `refused`. If any attempt was **not** refused and no QR was sent, the order may exist → resume **does not pay again** and tells the user to check their orders. *Never double-pay* over *always complete*.
+- Tested on the real shop (`tests/test_resume.py`): crash after yes → pays once, no second ask; crash after the pay request → no second order; refused payment then crash → pays once; finished run not resumed.
+- Limit: a crash *inside* the pay click (request sent, step not saved) is not recorded; that window is one browser call.
 
 ---
 
