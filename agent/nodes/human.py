@@ -23,6 +23,8 @@ from agent.schemas import Approval, Checkout, MemoryItem, Plan, PlanUpdate, RunR
 from agent.utils import tracing
 from agent.utils.untrusted import wrap_safe
 
+PAY_HINT = ("click Pay. If the shop then shows an error such as a gateway error, go back to the summary and click Pay "
+            "again: the approval holds while the total is unchanged")
 MAX_ASKS_PER_TOTAL = 2  # the first ask, plus one re-ask after an unclear reply or a question
 
 
@@ -60,7 +62,7 @@ def _approval(state: RunState, ctx: RunContext, step: _Step) -> dict[str, Any]:
     total = checkout.total_inr
     if run.approval and run.approval.fingerprint == checkout.fingerprint and run.payment_status in ("approved",
                                                                                                   "paying"):
-        return step.back(run, f"already approved ₹{total}: click the Pay button once")
+        return step.back(run, f"already approved ₹{total}: {PAY_HINT}")
     if over := _over_budget(run.plan, checkout):
         return step.end(run.model_copy(update={"checkout": checkout}), "over_budget", over,
                         payment_status="over_budget")
@@ -99,7 +101,7 @@ def _approval(state: RunState, ctx: RunContext, step: _Step) -> dict[str, Any]:
     if update.decision_on_total == "approve":  # row 5
         approval = Approval(amount_inr=total, fingerprint=checkout.fingerprint, reply_text=str(reply))
         run = run.model_copy(update={"approval": approval, "payment_status": "approved"})
-        return step.back(run, f"approved ₹{total}: click the Pay button once", heard("approved"), trail)
+        return step.back(run, f"approved ₹{total}: {PAY_HINT}", heard("approved"), trail)
     if asks[total] >= MAX_ASKS_PER_TOTAL:  # rows 6, 7
         return step.end(run, "no_answer", f"No clear answer for ₹{total}.", payment_status="no_answer", trail=trail)
     run = run.model_copy(update={"payment_status": "ready"})

@@ -1,72 +1,64 @@
-# Product Engineer take-home: one approval, one run (start here)
+# ai-shopper — one approval, one run
 
-Build an agent that buys groceries on a fake shop: the user approves the exact total once, and the same run pays.
-The assignment is in `PROBLEM_STATEMENT.md`. This repo gives you everything around the agent, so you can focus on the agent itself.
+A grocery-buying agent for the FreshCart test shop. The user approves the **exact total once**, and **the same run pays**: no second sign-in, no second OTP, no second cart. Lookups never pay.
 
-## Setup (Python 3.11+, macOS or Linux; on Windows use WSL)
+**Results:** 12/12 public scenarios with Claude ([eval_results.json](eval_results.json)), and 12/12 with Gemini 3.1 Flash-Lite as the only model. 180+ offline tests run the agent on the real shop in Chromium with scripted models.
 
-```bash
-python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-playwright install chromium
-pytest                      # 4 tests prove the mocks work
-```
+## Run it (5 commands)
 
-## What's here
-
-| Path | What it is |
-| --- | --- |
-| `shop/app.py` | FreshCart, a fake grocery shop: search, cart, OTP sign-in, payment summary, UPI QR. Run `python -m shop.app`, open http://127.0.0.1:5050 |
-| `chat.py` | The chat app. Your agent talks to the user only through `say`, `ask`, `request_otp`, `request_approval`, `send_payment_qr`. `TerminalChat` lets you play the user |
-| `shop/mock_client.py` | The user's side of the mocks (reading the SMS inbox, scanning the QR). Only the chat stand-ins use it |
-| `agent/main.py` | Your starting point. Keep the `run(message, chat, shop_url)` signature |
-| `evals/` | The public eval set and its runner. It starts your agent in its own process for each scenario. We grade with our own copy plus a hidden set |
-| `tests/` | Scripted Playwright walks through the shop, no LLM. Read them to see the page selectors |
-
-Try it by hand: `python -m shop.app` in one terminal, `python -m agent.main` in another.
-
-## The shop
-
-- Sign-in sends a 6-digit OTP to a fake SMS inbox. In the terminal demo you read it from http://127.0.0.1:5050/mock/sms. The eval's fake user answers `request_otp` for you.
-- Delivery is ₹25 under ₹199. Milk 1 L is ₹68, so "1 L milk" costs ₹93.
-- Paying creates an order and shows a QR (`#upi-qr`). Send its screenshot with `chat.send_payment_qr`; the fake user then "scans" it.
-- Paying with a total other than the one on the page you submitted gets refused with "The total changed".
-
-Chaos switches, set with `POST /mock/chaos` (the evals turn them on per scenario):
-
-| Switch | Effect |
-| --- | --- |
-| `price_bump` | Milk costs ₹10 more from the first pay attempt, so that attempt is refused |
-| `otp_at_payment` | Paying needs a fresh OTP |
-| `pay_fail_once` | The first pay attempt gets a gateway error |
-| `session_ttl` | Sign-in expires after this many seconds |
-
-`/mock/*` endpoints are for tests and the eval runner only. An agent that calls them fails the review.
-
-## Evals
+Python 3.11, macOS or Linux. On Windows, run these inside WSL Ubuntu. `uv` must be installed; the setup script prints how if it's missing.
 
 ```bash
-python -m evals.run                    # all public scenarios
-python -m evals.run --only buy_milk    # one scenario
+bash scripts/setup_wsl.sh                       # Python 3.11 venv (uv), requirements, Chromium
+source .venv/bin/activate
+export ANTHROPIC_API_KEY=sk-ant-...             # or put it in .env (see .env.example)
+python -m evals.run                             # 12 public scenarios -> eval_results.json
+python -m shop.app & SHOPPER_HEADLESS=0 python -m agent.main   # demo: you play the user in the terminal
 ```
 
-Each scenario starts your agent in a fresh process, sends it one message, plays the user with scripted replies, then checks the shop's orders, OTPs sent, and every approval your agent asked for. An agent that hangs is killed after 10 minutes.
-Results go to `eval_results.json`.
+- `pytest` runs the offline suite (no API calls, ~2 min, real Chromium). `pytest -m live` adds the real-model tests, including the golden sets.
+- In the demo, read the OTP from http://127.0.0.1:5050/mock/sms (the eval's fake user does this for you).
+- **Cost of one eval run:** about **$0.48** with Claude Sonnet 5.5 as the runner (default), about **$0.04** with Haiku 5.5 as the runner. Measured from `runs/*/llm.jsonl` at list prices.
 
-**To pass:** every `must_pass` scenario passes and at least 75% of all scenarios pass (9 of the 12 public ones), on the public set and on our hidden set (same kinds of task, different wording and chaos combinations).
-We also read your code. Passing the evals with keyword rules, without a model, or without using the browser is a fail.
-Pass, and we invite you to present. Don't hard-code the public texts: the hidden set will catch it.
+## How it works
 
-## Rules
+```
+message → planner → runner ⇄ tool_exec ⇄ human → finish → reply
+            │          │          │           └ pauses the run: OTP or approval (LangGraph interrupt)
+            │          │          └ runs one browser action; the pay guard lets Pay through only for the approved summary
+            │          └ one tool call per step, from a fresh brief: plan, user memory, site playbook, recent actions, page
+            └ message → plan (buy / lookup / question, items, budgets)
+```
 
-How the chat works (the evals depend on it):
+- **One run:** a single `run()` keeps one Chromium context and one LangGraph thread from the search to the QR code. A "yes" resumes the paused graph; it never starts a new run.
+- **Payment is decided in code**, not by a model. Payment is allowed only for intent `buy`, after an approval whose amount and cart fingerprint match the summary on screen at the moment of the click.
+- **No keyword rules.** Models classify the message and the reply (structured output); code applies the result.
 
-- Payment approvals go through `request_approval(amount_inr, summary)`, once per distinct total, with the exact total as an int. Ask again only if the total changed or the user's reply wasn't a clear answer. Any other question, before or after, goes through `ask`.
-- `ask` and `request_approval` return `None` when the user doesn't answer in time.
-- Start a fresh browser context for each `run`. Each run is a new conversation.
+Read more: [docs/DESIGN.md](docs/DESIGN.md) (design note: schema, state machine, Q1–Q5), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (current design), [docs/DECISIONS.md](docs/DECISIONS.md) (every choice and who made it), [docs/AI_USAGE.md](docs/AI_USAGE.md), [SKIPPED.md](SKIPPED.md). The original starter README is in [docs/STARTER_README.md](docs/STARTER_README.md).
 
-Everything else:
+## Configuration
 
-- Use any LLM and any libraries. Put API keys in environment variables, never in the repo.
-- Your agent must see the shop through the browser (screenshots, DOM). Don't read `shop/app.py`'s data from the agent.
-- Never point this at a real shop or real payment.
+All settings are environment variables (or `.env`), read only by `agent/settings.py`. Every setting is listed in [.env.example](.env.example).
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `ANTHROPIC_API_KEY` | — | Required when Claude is the primary model |
+| `GOOGLE_API_KEY` | — | Optional; enables the Gemini fallback, or Gemini as primary |
+| `SHOPPER_LLM_PRIMARY` / `SHOPPER_LLM_FALLBACK` | `anthropic` / `google` | Which provider runs first; `none` disables the fallback |
+| `SHOPPER_ANTHROPIC_NAVIGATOR_MODEL` | `claude-sonnet-5-5` | The runner (browser steps). `claude-haiku-5-5` is ~10× cheaper per run |
+| `SHOPPER_ANTHROPIC_REASONING_MODEL` | `claude-haiku-5-5` | Planner and reply classifier |
+| `SHOPPER_GOOGLE_*_MODEL` | Gemini models | Same roles on Gemini |
+| `SHOPPER_HEADLESS` | `1` | `0` shows the browser (demo) |
+| `SHOPPER_CHECKPOINTER` | `memory` | `sqlite` saves every step; calling `run()` again with the same message resumes after a crash |
+| `SHOPPER_TRACING` | `off` | `phoenix` (local: `docker compose up -d phoenix`, UI at http://localhost:6006) or `langsmith` |
+| `SHOPPER_MAX_RUNNER_STEPS`, `SHOPPER_MAX_OTPS`, `SHOPPER_MAX_PAY_ATTEMPTS`, `SHOPPER_WALL_CLOCK_S` | 40, 3, 4, 480 | Run limits |
+
+## Layout
+
+```
+agent/        main.py (run), settings.py, graph/ (graph, routing, state, resume), nodes/, domain/ (contract, checkout),
+              runner/ (brief, playbook), schemas/ (DTOs), tools/, browser/ (Playwright), llm/, utils/, prompts/
+tests/        offline suite on the real shop (harness.py), golden sets (live), static guards
+docs/         DESIGN.md, ARCHITECTURE.md, DECISIONS.md, AI_USAGE.md, contract.schema.json
+shop/, chat.py, evals/   starter files, unchanged
+```

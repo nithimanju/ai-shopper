@@ -53,6 +53,9 @@ New entries go at the bottom; superseded entries are never deleted — mark them
 | D-37 | 2026-12-10 | Remove FakeBrowser; every flow test runs on the real local FreshCart (supersedes the fake-store part of D-28) | Human decision after AI trade-off |
 | D-38 | 2026-12-10 | Gemini runner: force function calling, inline tool schemas, no text-JSON tool examples in the prompt | AI-found (from the human's Gemini eval run) |
 | D-39 | 2026-12-10 | Durable SQLite checkpointer + crash-after-yes resume (issue #13) | Human request, AI design |
+| D-40 | 2026-12-10 | Runner stays on Sonnet 5.5: Haiku 5.5 as runner was 10/12, then 7/12 | AI-measured, human-requested runs |
+| D-41 | 2026-12-10 | `runner.md` made shop-independent; FreshCart knowledge only in `steps.md` (guarded by a test) | Human request |
+| D-42 | 2026-12-10 | Static guards (#14), golden sets (#15), README + SKIPPED.md (#18), AI usage report (#19) | Human request |
 
 ---
 
@@ -434,6 +437,36 @@ Found in the human's live runs of 10 Dec and the AI's walk through the assessmen
   - `PaymentAttempt.refused` separates "shop showed an error" from "order may exist"; the latter is never paid again.
   - The in-memory default is unchanged for the grader.
 - **Trade-off accepted:** a crash inside the pay click itself (request sent, step not saved) isn't recorded; resuming then could pay twice. FreshCart has no order history to check, so the window is documented, not closed.
+
+## D-40 · Haiku as the runner — measured, not adopted
+
+- **Human:** *"I think haiku will be enough right?"* The AI checked prices: Haiku 5.5 costs about 1/20 of Sonnet 5.5 per token, and an eval run costs about $0.04 instead of about $0.48. It recommended one grader run before switching. **Human:** *"yes, run the grader with haiku"*.
+- **Run 1: 10/12.** All must-pass scenarios passed. Haiku gave up after a gateway error (it read "click the Pay button once" as "never retry") and clicked Send OTP twice at payment.
+- **Human:** *"the Haiku wording fix plus a re-run also should be done."* The AI changed the approval hint to "click Pay; after an error go back and click Pay again under the same approval", and spelled out the payment-OTP steps in the playbook. All offline tests on the real shop pass with the new wording.
+- **Run 2: 7/12, including a must-pass failure.** The new failures were in sign-in, which the change didn't touch: the same fill three times, and the OTP limit reached before the summary. The same model failing in different places on two runs is variance, not a wording problem.
+- **Decision:** Sonnet 5.5 stays the default runner; Haiku stays as the planner and reply classifier. Haiku can still be selected with `SHOPPER_ANTHROPIC_NAVIGATOR_MODEL`. The clearer wording is kept.
+- **Trade-off accepted:** about 10× the runner cost of Haiku (about $0.48 per eval run), for the only model that passed 12/12 on Claude.
+
+## D-41 · Shop-independent runner prompt — human request
+
+- **Human:** *"we need to make the runner.md a generic and anything specific to the freshcart need to go into the sections of step.md"*
+- **Decision:**
+  - `runner.md` keeps only rules that hold on any shop: plan, quantities, secrets via `{phone}`/`{otp}`, approval before paying, retry after a shop error, stopping, injection.
+  - Its examples use made-up labels ("Search", "Add", "Phone", "Continue", Item A/B/C).
+  - The playbook is named as the only source of shop knowledge.
+  - FreshCart facts the runner used to imply (sign-in before checkout, which page is the summary, the scan-to-pay page) were added to the `always` section of `steps.md`.
+  - `tests/test_static_guards.py` fails if FreshCart words, paths or labels appear in `runner.md`.
+- **Why:** another shop then needs only a new playbook and summary parser, which is also how the design note describes it.
+
+## D-42 · Guards, golden sets and deliverables — human request
+
+- **#14 static guards:** `agent/` never imports `shop`/`evals`; `/mock` appears only where it's refused; no eval texts anywhere in agent code or prompts; no keyword branching on user text; no tool can pay or approve.
+  - **AI-found:** the eval-text guard caught "go ahead" in `reply.md`'s rules (an exact public eval reply); it was replaced with other words.
+- **#15 golden sets:** 37 planner and 36 reply cases (6+ injection cases each; Hindi-English included) in `tests/golden/`, scored by `tests/test_golden_live.py` (live; Claude and Gemini) with the issue's thresholds.
+  - An offline check keeps the sets free of eval texts; it caught "yes please".
+  - The live run needs the human's OK (real API calls).
+- **#18:** a new `README.md` (5 commands, measured cost per eval run, configuration table) and `SKIPPED.md`. The starter README moved to `docs/STARTER_README.md`.
+- **#19:** `docs/AI_USAGE.md`, summarising tools, overrides and AI mistakes from this log.
 
 ## Process note (2026-12-10)
 

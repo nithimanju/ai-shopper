@@ -554,6 +554,8 @@ Found by reviewing this design against the shop, grader and installed libraries 
 | One-run: buy → 1 browser context, 1 graph thread, 1 OTP, 1 order | offline (fake model + real shop) | **A** |
 | After `approve`, the run pays and sends the QR once (`tests/test_purchase_flow.py`) | offline | **B** |
 | Real FreshCart in Chromium through `run()`: purchase, gateway error, price change [93, 103], OTP at payment (`tests/test_purchase_real_shop.py`) | offline (scripted model, real shop) | **A**, **B**, money rules |
+| Static guards: no `shop`/`evals` imports, `/mock` only refused, no eval texts in code or prompts, no keyword branching, no pay/approve tool, `runner.md` shop-independent (`tests/test_static_guards.py`) | static | **C**, grader rules |
+| Golden sets: 37 planner + 36 reply cases incl. injection; lookups never planned as buy, decline precision 100 %, injected text never approves (`tests/test_golden_live.py`) | live (Claude + Gemini) | **C**, reply classification |
 | Lookups get no `request` tool and no `report(done)`; Pay is blocked without an approval | static + offline | **C** |
 | Routing unit tests: every decision × total × budget combination | pure unit | money rules |
 | Money invariants: pay only when the payment rule holds (§5.2); approval amount is `int`; ≤ 2 asks per total; never 2 clicks without re-observe | offline | wrong-amount pay, double orders |
