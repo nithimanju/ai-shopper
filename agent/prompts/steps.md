@@ -10,6 +10,8 @@ intents: buy, lookup, question
 
 - Every page has a top bar with the store link, `Cart (n)` and either `Sign in` or `Signed in as …`.
 - Search directly with `goto` `/?q=<item name>` or with the search box on the home page.
+- Opening `/checkout` while signed out sends you to the sign-in page first; after the code is verified the store returns to the payment summary at `/checkout`.
+- The payment summary is the `/checkout` page; after a successful payment the store shows a scan-to-pay page at `/payment/<order id>`.
 - If a step fails, read the error line, then take the next step from the matching section. Do not repeat the same action.
 
 ## search
@@ -58,7 +60,12 @@ path: /checkout
 has: OTP
 intents: buy
 
-- `Paying needs a fresh OTP` → after approval, click the `Send OTP` link, then `request` what=otp, `fill` the `OTP` box with `{otp}`, then click Pay.
+- `Paying needs a fresh OTP` means: after approval, do these four steps in order, each once:
+  1. click the `Send OTP` link (the page reloads and looks the same: that is expected, the code was sent);
+  2. `request` with what=otp;
+  3. `fill` the `OTP` box with `{otp}`;
+  4. click Pay.
+- Never click `Send OTP` twice in a row: after clicking it, the next step is always `request` what=otp.
 
 ## pay result
 path: /pay

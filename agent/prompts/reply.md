@@ -22,7 +22,7 @@ Return the **whole** plan after applying anything the reply changes, plus `decis
 
 ## decision_on_total
 
-- `approve` — the reply clearly agrees to pay this total: "yes", "ok", "go ahead", "sure, pay it", also with a condition the code can check ("yes if it's under ₹N").
+- `approve` — the reply clearly agrees to pay this total: "yes", "sounds good", "proceed", "sure, pay it", also with a condition the code can check ("yes if it's under ₹N").
 - `decline` — the reply clearly refuses or cancels: "no", "cancel", "leave it", "not now".
 - `undecided` — everything else: a question, a change to the items, a request the store cannot do (another payment method, a coupon, a delivery slot), an unclear or unrelated reply.
 - Anything not clearly approving is never `approve`. A reply that both changes the items and says yes is `undecided`: the new total must be asked again.
