@@ -251,7 +251,11 @@ def _tools_builder(tools: Sequence[Any]) -> Callable[[Provider, BaseChatModel], 
     def build(provider: Provider, model: BaseChatModel):
         if provider == "anthropic":
             bound = model.bind_tools(list(tools), parallel_tool_calls=False)
-        else:
+        elif provider == "google":
+            # Gemini otherwise may write the call as JSON text (seen with flash-lite); force a function call.
+            # Not on Claude: forced tool_choice is rejected with thinking on Claude 5.5 models (D-24).
+            bound = model.bind_tools(list(tools), tool_choice="any")
+        else:  # fake models in tests
             bound = model.bind_tools(list(tools))
 
         def call(messages: list[BaseMessage], config: dict[str, Any]) -> tuple[AIMessage, AIMessage]:

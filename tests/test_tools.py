@@ -37,3 +37,27 @@ def test_definitions_bind_on_claude_payload():
     assert [t["name"] for t in payload["tools"]] == names("buy")
     assert payload["tool_choice"] == {"type": "auto", "disable_parallel_tool_use": True}
     assert spec_named("buy", "request").kind == "human" and spec_named("lookup", "request") is None
+
+
+def test_gemini_is_forced_to_call_a_function_and_gets_inlined_schemas():
+    from langchain_google_genai import ChatGoogleGenerativeAI
+
+    from agent.llm import llm
+
+    class Recorder:
+        def bind_tools(self, tools, **kwargs):
+            self.kwargs = kwargs
+            return self
+
+    gemini, claude = Recorder(), Recorder()
+    llm._tools_builder(tools_for("buy"))("google", gemini)
+    llm._tools_builder(tools_for("buy"))("anthropic", claude)
+    assert gemini.kwargs == {"tool_choice": "any"}                 # Gemini: always a real function call
+    assert claude.kwargs == {"parallel_tool_calls": False}         # Claude: auto (forced choice breaks thinking)
+
+    bound = ChatGoogleGenerativeAI(model="gemini-3.1-flash-lite", api_key="x").bind_tools(
+        list(tools_for("lookup")), tool_choice="any")
+    assert bound.kwargs["tool_choice"] == "any"  # langchain-google-genai turns this into function_calling_config ANY
+    report = next(t for t in tools_for("lookup") if t["function"]["name"] == "report")["function"]["parameters"]
+    assert "$defs" not in str(report) and "$ref" not in str(report)
+    assert report["properties"]["prices"]["items"]["properties"]["price_inr"]["type"] == "integer"

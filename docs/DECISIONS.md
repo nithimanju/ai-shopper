@@ -51,6 +51,8 @@ New entries go at the bottom; superseded entries are never deleted — mark them
 | D-35 | 2026-12-10 | Correctness fixes before the grader: nothing-to-shop-for skips the browser, code computes multi-pack totals, OTP limit 3, wall clock enforced (issue #36) | AI-found (from live runs and the assessment review) |
 | D-36 | 2026-12-10 | Real-FreshCart purchase tests (#37); package layout `graph/`, `domain/`, `runner/`; test-only wrappers removed | Human request, AI-designed layout |
 | D-37 | 2026-12-10 | Remove FakeBrowser; every flow test runs on the real local FreshCart (supersedes the fake-store part of D-28) | Human decision after AI trade-off |
+| D-38 | 2026-12-10 | Gemini runner: force function calling, inline tool schemas, no text-JSON tool examples in the prompt | AI-found (from the human's Gemini eval run) |
+| D-39 | 2026-12-10 | Durable SQLite checkpointer + crash-after-yes resume (issue #13) | Human request, AI design |
 
 ---
 
@@ -410,6 +412,28 @@ Found in the human's live runs of 10 Dec and the AI's walk through the assessmen
 - **AI-found while porting:** the session's "Payment is not allowed" block page had no error marker, so the runner's history only said "now at /pay". It is now `role="alert"`, so the history line says why.
 - **Trade-offs accepted:** the offline suite takes about 95 s instead of 35 s, and every flow test needs Chromium. In return, there's no second hand-written shop to keep in sync, and the money rules are tested on the real pages.
 - D-28's fake store was a scaffold, now retired; the `BrowserPort` interface stays.
+
+## D-38 · Gemini wrote tool calls as text — AI-found
+
+- **Human:** *"let's run with the gemini model once"*, with `gemini-3.1-flash-lite` for both roles. The grader gave **1/12**.
+- **AI found in the Phoenix traces:** after its first action, Gemini answered with text such as `{"tool": "click", "args": {"element_id": 6, …}}`, copying the runner prompt's output-format lines, instead of calling the function. Code correctly refused text ("no tool call"), so runs looped until the repeat limit. Gemini also ignored `$defs`, losing the shape of nested `prices`.
+- **Human asked:** *"is gemini-3.1-flash-lite causing the issue?"* AI answer: partly (a lite model copies example formats literally), but the causes on our side were text-JSON examples and leaving the tool choice on auto.
+- **Decision:**
+  - Gemini binds tools with `tool_choice="any"`. Claude stays on auto, because forced choice breaks thinking on Claude 5.5 (D-24).
+  - Tool schemas have `$ref`s inlined.
+  - The runner prompt lists tools in a table, and its examples say "call `fill` with …" instead of JSON lines.
+  - Offline tests cover all three.
+- **Confirmed:** the human approved one more Gemini grader run (*"yes, run the gemini grader once"*): **12/12**, every scenario faster than on Claude (5.6–22 s vs 7.9–34.5 s). Both providers now pass the public set.
+
+## D-39 · Durable checkpointer and crash-after-yes resume — human request
+
+- **Human:** *"can we implement the #11 and #13 also?"* #11 (pay gate, QR, attempts) was already built by D-31/D-32 and proven by the 12/12 run; it only needed closing.
+- **#13 design (AI):**
+  - `SHOPPER_CHECKPOINTER=sqlite`; calling `run()` again with the same message resumes an unfinished run (finished runs never) in a fresh browser.
+  - The pay guard decides whether the old approval still holds.
+  - `PaymentAttempt.refused` separates "shop showed an error" from "order may exist"; the latter is never paid again.
+  - The in-memory default is unchanged for the grader.
+- **Trade-off accepted:** a crash inside the pay click itself (request sent, step not saved) isn't recorded; resuming then could pay twice. FreshCart has no order history to check, so the window is documented, not closed.
 
 ## Process note (2026-12-10)
 

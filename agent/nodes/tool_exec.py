@@ -101,7 +101,11 @@ def _execute(spec: Any, args: Any, state: RunState, run: RunRequest, ctx: RunCon
             run = _browser_action(spec.name, raw, run, ctx, before)
     except BrowserActionError as exc:
         error = str(exc)
-    done = record(n, spec.name, label, outcome(before, ctx.browser.observe(), error, note), run, at=at)
+    attempts = len(run.payment.attempts)
+    after = ctx.browser.observe()
+    if attempts and attempts > len(RunRequest.model_validate(state["run"]).payment.attempts) and after.errors:
+        run = _refused(run)  # this click's pay request got an error page, so no order exists for it
+    done = record(n, spec.name, label, outcome(before, after, error, note), run, at=at)
     if n >= run.request.limits.max_runner_steps:
         return finish_with(run, "blocked", "Step limit reached.", actions=done["actions"])
     return done
@@ -124,6 +128,12 @@ def _browser_action(name: str, args: dict[str, Any], run: RunRequest, ctx: RunCo
     attempt = PaymentAttempt(n=len(run.payment.attempts) + 1, amount=run.approval.amount_inr)
     payment = run.payment.model_copy(update={"attempts": [*run.payment.attempts, attempt]})
     return run.model_copy(update={"payment": payment, "payment_status": "paying", "checkout": live})
+
+
+def _refused(run: RunRequest) -> RunRequest:
+    *earlier, last = run.payment.attempts
+    payment = run.payment.model_copy(update={"attempts": [*earlier, last.model_copy(update={"refused": True})]})
+    return run.model_copy(update={"payment": payment})
 
 
 def _fill_secret(element_id: int, placeholder: str, run: RunRequest, ctx: RunContext) -> str:

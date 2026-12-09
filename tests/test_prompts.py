@@ -50,3 +50,9 @@ def test_reply_examples_are_valid_json_with_a_decision():
     decisions = [e["decision_on_total"] for e in examples if "decision_on_total" in e]
     assert len(decisions) >= 9 and set(decisions) == {"approve", "decline", "undecided"}
     assert all(list(e)[0] == "reasoning" for e in examples if "decision_on_total" in e)
+
+
+def test_runner_prompt_shows_no_text_json_tool_calls():
+    """Gemini flash-lite copied `{"tool": ..., "args": ...}` lines as plain text instead of calling functions (D-38)."""
+    system = load_prompt("runner").format_messages(**{v: "X" for v in VARS["runner"]})[0].content
+    assert '{"tool"' not in system and "exactly one function call" in system

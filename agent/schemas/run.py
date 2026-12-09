@@ -70,7 +70,8 @@ class PaymentAttempt(BaseModel):
     model_config = STRICT
 
     n: int = Field(ge=1)
-    amount: Rupees  # a pay request that passed the guard; never repeated on resume
+    amount: Rupees  # a pay request that passed the guard
+    refused: bool = False  # the shop answered with an error page (gateway error, total changed): no order
 
 
 class Payment(BaseModel):

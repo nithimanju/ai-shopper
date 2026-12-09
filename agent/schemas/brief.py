@@ -26,5 +26,5 @@ class MemoryItem(BaseModel):
 
     model_config = STRICT
 
-    kind: Literal["otp", "approval"]
+    kind: Literal["otp", "approval", "restart"]
     text: str

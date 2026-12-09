@@ -39,7 +39,23 @@ class ToolSpec:
         """OpenAI-style function definition; LangChain converts it for Claude and Gemini."""
         return {"type": "function",
                 "function": {"name": self.name, "description": self.description,
-                             "parameters": self.args.model_json_schema()}}
+                             "parameters": inline_refs(self.args.model_json_schema())}}
+
+
+def inline_refs(schema: dict[str, Any]) -> dict[str, Any]:
+    """Replace `$ref`s with the referenced `$defs` entry: Gemini ignores `$defs`, so nested types (prices) were lost."""
+    defs = schema.get("$defs", {})
+
+    def resolve(node: Any) -> Any:
+        if isinstance(node, dict):
+            if "$ref" in node:
+                return resolve(defs[node["$ref"].rsplit("/", 1)[-1]])
+            return {k: resolve(v) for k, v in node.items() if k != "$defs"}
+        if isinstance(node, list):
+            return [resolve(v) for v in node]
+        return node
+
+    return resolve(schema)
 
 
 ACTIONS = (

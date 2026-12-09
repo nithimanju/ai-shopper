@@ -82,6 +82,8 @@ class Config(BaseModel):
 
     # --- Graph
     recursion_limit: int = Field(150, ge=10, validation_alias=_env("SHOPPER_RECURSION_LIMIT"))
+    checkpointer: Literal["memory", "sqlite"] = Field("memory", validation_alias=_env("SHOPPER_CHECKPOINTER"))
+    checkpoint_db: Path = Field(Path("runs/checkpoints.db"), validation_alias=_env("SHOPPER_CHECKPOINT_DB"))
 
     # --- Store, browser, files
     shop_url: str = Field("http://127.0.0.1:5050", validation_alias=_env("SHOPPER_SHOP_URL"))  # terminal demo only
@@ -94,7 +96,7 @@ class Config(BaseModel):
     runs_dir: Path = Field(Path("runs"), validation_alias=_env("SHOPPER_RUNS_DIR"))
 
     @field_validator("llm_primary", "llm_fallback", "reasoning_effort", "navigator_effort", "tracing",
-                     "prompt_cache_ttl", mode="before")
+                     "prompt_cache_ttl", "checkpointer", mode="before")
     @classmethod
     def _lowercase_choices(cls, value: object) -> object:
         return value.strip().lower() if isinstance(value, str) else value

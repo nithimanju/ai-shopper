@@ -15,6 +15,7 @@ from agent.browser import BrowserSession, PlaywrightBrowser  # noqa: E402
 from agent.domain.contract import idempotency_key, new_run_id, thread_id_for  # noqa: E402
 from agent.graph import build_graph  # noqa: E402
 from agent.graph.context import RunContext  # noqa: E402
+from agent.graph.resume import first_input, open_checkpointer  # noqa: E402
 from agent.llm import Models  # noqa: E402
 from agent.settings import Config, get_settings  # noqa: E402
 from agent.utils import tracing  # noqa: E402
@@ -38,12 +39,14 @@ def run_with(message: str, chat: Any, shop_url: str, *, config: Config | None = 
     trace_settings = tracing.settings_from_config(config)
     graph_config = graph_run_config(config, run_id=run_id, thread_id=thread_id)
     try:
-        with BrowserSession(shop_url, config) as session:  # one Chromium context for the whole run (failure A)
+        # one Chromium context for the whole run (failure A); saved steps when SHOPPER_CHECKPOINTER=sqlite (§11.1)
+        with BrowserSession(shop_url, config) as session, open_checkpointer(config) as saver:
             ctx = RunContext(chat=chat, browser=PlaywrightBrowser(session), shop_url=shop_url, run_id=run_id,
                              models=models or Models(config, run_id=run_id), config=config)
             with tracing.session(trace_settings, thread_id, message or "") as record_run:
-                graph = build_graph()
-                state = graph.invoke({"message": message}, graph_config, context=ctx)
+                graph = build_graph(saver)
+                start, graph_config = first_input(graph, graph_config, message or "", run_id)
+                state = graph.invoke(start, graph_config, context=ctx)
                 while "__interrupt__" in state:  # the graph paused for the user (docs/ARCHITECTURE §8.1)
                     state = graph.invoke(Command(resume=_answer(state["__interrupt__"][0].value, chat, ctx)),
                                          graph_config, context=ctx)
