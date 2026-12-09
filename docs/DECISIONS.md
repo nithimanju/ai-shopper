@@ -43,7 +43,11 @@ New entries go at the bottom; superseded entries are never deleted — mark them
 | D-27 | 2026-12-08 | Code layout: DTOs in `agent/schemas/`, `llm/`, `utils/`, `graph/` packages; docs in `docs/` | Human |
 | D-28 | 2026-12-08 | Runner node + tools before the browser session, behind a `BrowserPort` with a `FakeBrowser` | Merged (human order, AI condition) |
 | D-29 | 2026-12-09 | Browser session (#5) and DOM observation (#6) built together, real FreshCart behind `BrowserPort` | Accepted (human choice) |
-| D-30 | 2026-12-09 | Sign-in as two nodes; the OTP travels through the run context, not state | AI-found (refines issue #8) |
+| D-30 | 2026-12-09 | Sign-in as two nodes; the OTP travels through the run context, not state | AI-found (refines issue #8) — **Superseded by D-31** |
+| D-31 | 2026-12-10 | One runner + sectioned site playbook + human-in-the-loop tools, instead of separate sign-in / approval / payment nodes | **Overridden** (human design, AI review and conditions) |
+| D-32 | 2026-12-10 | Seven generic runner tools: `request(otp\|approval)`, `fill` with `{phone}`/`{otp}`, one flat `report` (done sends the QR) | **Overridden** (human design, AI evaluated first) |
+| D-33 | 2026-12-10 | Runner gets a fresh step brief each step (plan, user memory, playbook, recent actions, live page) instead of a growing chat; unused state and schemas removed | **Overridden** (human design, AI review and conditions) |
+| D-34 | 2026-12-10 | Batch up to 4 runner actions per page — deferred to the end (issue #34) | Deferred (human decision, AI-designed conditions) |
 
 ---
 
@@ -284,12 +288,97 @@ New entries go at the bottom; superseded entries are never deleted — mark them
 - **AI-found while testing:** a guard that **fulfils** a cross-origin request with a 403 looks like a successful fetch to the page's own script; the guard now **aborts** other hosts. `/mock` and the payment block still answer with a visible reason, so the runner can explain them.
 - **Trade-off accepted:** the browser tests take about 30 s, because they drive real Chromium.
 
-## D-30 · Sign-in: two nodes, OTP outside state — AI-found
+## D-30 · Sign-in: two nodes, OTP outside state — AI-found · Superseded by D-31
 
 - **Issue #8 asked for:** one `sign_in` node that sends the OTP, then interrupts, with the step before the interrupt kept idempotent; the code passed back as `{"reply": code}`; OTPs never written to state or logs.
 - **AI found two conflicts:** (1) LangGraph re-runs an interrupted node from its start, so an OTP sent in the same node as the interrupt would lose its count on resume; (2) resume values are stored in the checkpoint, so `{"reply": code}` would write the OTP into state.
 - **Decision:** `sign_in` sends the OTP and counts it; `enter_otp` begins with the interrupt. The driver puts the code in `RunContext.otp_inbox` (never checkpointed) and resumes with `{"reply": true/false}`. The page reader stops echoing typed text box values. The sign-in reader's element ids are checked against the page before anything is typed.
 - **Trade-off accepted:** one extra node, and two to four small reasoning-model calls per sign-in (the reader classifies each page).
+
+## D-31 · One runner, a sectioned site playbook, human tools — **overridden**
+
+How the conversation went (kept for the review call):
+
+1. **AI proposed (issue #9 plan):** three more graph nodes, `approval` → `classify_reply` → `answer_question`, wired next to the existing `sign_in` / `enter_otp` nodes, with `verify_summary` (#10) and `payment` (#11) still to come: about ten nodes in all.
+2. **Human pushed back:** *"Why can't we simplify all these … only click, fill, scroll, take screenshot, take the dom are needed, so runner can see search from the document related to the steps … steps.md file for this website stating that search and other apis, pages, process … so we do not need approval, sign in separate things. Verify with the best in the world approach."*
+3. **AI checked current practice** (from memory of public docs, not re-fetched): OpenAI Operator / CUA, Anthropic computer use, Google Mariner, browser-use and Magentic-One all use **one perception→action loop with primitive actions**. Site knowledge comes in as text (browser-use custom instructions, Agent Workflow Memory). Logins and purchases hand back to a human. Hard limits stay in code (OWASP LLM Top 10 "excessive agency", CaMeL). The AI agreed with the direction, with one condition: the model may **ask** for approval or an OTP through tools, but **code** decides whether a payment can pass (CLAUDE.md hard rules).
+4. **Human refined:** *"divide the section of steps.md so relevant sections are only taken from runner as per the page and intent."*
+5. **Human asked for a brutal review.** The AI found eight faults in its own first draft and fixed them:
+   - `interrupt()` inside `tool_exec` would double-count steps and repeat clicks on resume → a separate `human` node with the interrupt first (M16).
+   - A model-chosen screenshot tool added cost for nothing → no screenshot tool; code captures the QR.
+   - Choosing sections by URL alone is brittle → each section has `path` + `has` (text that must be on the page) + `intents`; unknown pages get a table of contents plus `read_playbook`.
+   - Page text could fake a `<playbook>` block → `wrap_safe` escapes it (tested).
+   - The runner could spam approval requests → code dedupes by `(total, fingerprint)`, with at most two asks per total.
+   - The summary must be parsed by code and must add up, otherwise blocked (`agent/checkout.py`).
+   - Removing the uncommitted sign-in work was irreversible → backed up first.
+   - There was no single exit → a `finish` node.
+6. **Human asked for pros, cons, research and the GitHub issues** → added to the plan; issues #8–#12 commented and retitled, new #33 (Site playbook).
+
+- **Decision:** graph `START → planner → runner ⇄ tool_exec ⇄ human → finish → END`. `agent/prompts/steps.md` holds the store playbook, split into sections; `agent/playbook.py` attaches only the sections that match the current page and intent, and only when they change. The `human` node runs OTP and approval requests (interrupt first; the reply is classified with `reply.md` → `PlanUpdate`; the §8.3 table is applied in code). `tool_exec` opens the Pay route guard only while the **live** summary equals the approved amount and fingerprint, records each pay request that gets through as a `PaymentAttempt`, and stops at `max_pay_attempts`.
+- **Kept from earlier work:** OTP in `RunContext.otp_inbox` (never in state), dom.js never echoing typed values, `FakeBrowser`'s OTP flow, `apply_plan_update`, `payment_allowed`.
+- **Trade-offs accepted:** the model chooses *when* to ask; code makes skipping harmless (Pay is blocked without approval) and keeps repeats bounded. With fewer nodes, the trace is flatter; decision-trail entries name each human step. The playbook is per store and has to be kept in sync with the site.
+
+## D-32 · Seven generic tools — **overridden**
+
+- **Human proposed:** *"why can't we have single request (approval, otp), fill (otp, other text), report/send (qr, answer, unavailable, blocked, done) with dynamic response structure … that will make it generic and simple, evaluate and report before changing."*
+- **AI evaluated before changing:** agreed on all four merges, with two conditions:
+  - `fill` uses the placeholders `{phone}` / `{otp}` rather than optional "either text or secret" fields, which models often fill inconsistently.
+  - `report` has one flat argument object (`kind`, `message`, `items`, `alternatives`, `prices`) rather than a schema whose shape changes per kind. Gemini (the fallback) handles `oneOf` unions poorly, and Claude fills flat fields more reliably. Code checks the required fields for each kind and tells the runner what's missing.
+  - Sources: Anthropic's "Writing effective tools for agents" (fewer, consolidated tools) and OpenAI's agent guide.
+- **Human decided:** *"Yes, merge."*
+- **Decision:** the runner tools are `click`, `fill`, `scroll`, `goto`, `read_playbook`, `request(what: otp|approval)` (buy only) and `report(kind, …)`. `report(kind=done)` makes code capture and send the payment QR once, with the approved amount, and only after a payment went through. Lookups get a `report` whose `kind` can only be `answered`, `unavailable` or `blocked`.
+- **Trade-offs accepted:** tool descriptions are less specific, so the playbook and prompt examples carry more of the guidance.
+
+## D-33 · Step brief instead of a growing chat — **overridden**
+
+How the conversation went:
+
+1. **An outside review of `RunState`** (pasted by the human) proposed trimming `messages`, capping the append-only lists, folding `approvals` into `run`, dropping `final`, and merging `said`/`approvals`/`asks_for_total` into one ledger keyed by cart fingerprint.
+2. **AI checked each point against the code.** It agreed `approvals` and `said` were redundant (only `"approved"` was ever read; one marker in `said`). It disagreed on three points:
+   - The lists don't need caps, because the step cap already bounds them.
+   - `final`/`finish` should stay, for the state diagram and for resume.
+   - Keying asks by fingerprint would contradict the grader's rule "once per distinct **total**".
+   - Trimming `messages` safely needs pairing, cache and step-counter care, so the AI recommended deferring it.
+3. **Human proposed instead:** *"user_input, state (where we are |page|), previous_actions (action took till now with the result like tools used and the result of tool), current_action, rules_sections, user_input_memory — won't this be super simpler?"*
+4. **AI compared the two designs and planned the change** (human asked for a brutal, senior-architect plan first).
+   - **Pros:** constant prompt size; four bookkeeping keys gone; the approval outcome is visible on every step (stronger against failure B); no tool-call pairing rules; each trace span shows exactly what the model knew.
+   - **Cons:** prompt-cache reuse drops (short runs cost more; long runs cost less), and the model sees earlier pages only as one-line summaries.
+   - **Same pattern as best practice:** browser-use rebuilds its prompt from the task, memory, action results and current state, and Anthropic's context-engineering guidance recommends structured notes and compaction.
+5. **AI conditions, all implemented:**
+   - code (never the model) writes each history line with what changed;
+   - history names elements by role, name and card, never by a bare id;
+   - the last 15 steps are shown, with older ones counted;
+   - user memory holds reply text and outcome, never an OTP;
+   - `<memory>` and `<history>` are escaped like page text.
+6. **Human:** *"remove unwanted code with verification."* After grepping for every use, the AI removed:
+   - `messages`, `playbook_sent`, `said`, `approvals`, `runner_actions`, `playbook.for_step()`;
+   - the rolling cache breakpoint;
+   - schemas no node produces any more: `SummaryFacts`, `PayOutcome` and `PaymentAttempt.outcome`, `Order` and `Payment.order`, `RunResult`;
+   - `BrowserSession.screenshot_element` / `screenshot_page` (the QR is captured by `PlaywrightBrowser.capture_qr`).
+
+- **Decision:** ARCHITECTURE §9.5. State is now `message, run, call, actions, memory, pending, runner_report, final, decision_trail`. "Already approved this cart" is checked with `run.approval.fingerprint`; the price breakdown is said on the first ask of a total only.
+- **Trade-offs accepted:** higher token cost on short runs (to be measured on the first live run); summaries instead of full earlier pages.
+
+## D-34 · Batching several actions per page — **deferred**
+
+- **Human proposed:** *"runner stacking the next multiple tool calls like: fill otp then click, click 3 times … so in a single runner we can identify and stack the tool calls so less llm call and quick work per page when the page elements are static?"*
+- **AI evaluated:**
+  - **Gain:** about 4–5 fewer model calls per purchase (fill + submit, Add to cart ×2, search + click), roughly 8–12 s and 15–25% fewer tokens. browser-use runs several actions per step the same way.
+  - **Risk:** element ids are re-assigned on every page read, and FreshCart reloads the page on "Add to cart". A queued click could then hit a stale id, or on another site the wrong element. browser-use guards against this by re-checking the target and dropping the rest of the batch when the page changes.
+- **Design (issue #34):**
+  - re-observe before each queued action and check the target's role, name and context still match;
+  - skip the rest of the batch on any mismatch or URL change;
+  - at most 4 actions per batch;
+  - `request` and `report` only as the last action;
+  - stop after any pay request;
+  - every executed or skipped action is recorded in history.
+- **Human decided:** *"let's add a decision and add issue so we can do at last."* It's a speed improvement, not a correctness fix, so it comes after the grader passes and the remaining correctness fixes.
+- **Trade-off accepted:** more model calls per run until then.
+
+## Process note (2026-12-10)
+
+- **Human:** *"do not run the full test suite which calls the real llm."* Offline `pytest` stays the default (`-m "not live"`, keys isolated by `tests/conftest.py`). Live tests, evals and the grader run only when the human asks.
+- **Human:** *"make sure to add these conversations … and thinking behind into the decisions.md for the assessment purpose"* → D-31 and D-32 record the exchange.
 
 ## AI mistakes caught (for the AI usage report)
 
@@ -310,3 +399,6 @@ New entries go at the bottom; superseded entries are never deleted — mark them
 | M13 | Redaction regex masked digit runs inside ids/hashes (session id) | Phoenix session test failed | Only standalone 6+ digit runs are masked (D-26) |
 | M14 | Route guard fulfilled cross-origin requests with a 403, which looked like success to page scripts | Browser test: a page fetch to another host returned 'reached' | Abort other hosts instead (D-29) |
 | M15 | Cache writes logged as 0: LangChain reports writes split by lifetime, my logger read only the total | Run log showed cache reads with zero writes | Sum all cache-write fields (fixed in `_usage`, tested) |
+| M16 | First plan for the playbook design put `interrupt()` inside `tool_exec`, which would repeat the step count and loop detector on resume | Human-requested brutal review | Separate `human` node, interrupt first (D-31) |
+| M17 | Test built three tool calls with `[call(...)] * 3`: one message id, so LangGraph's `add_messages` merged them | Scripted run ended early; debug print of the trail | Build each call separately |
+| M18 | The rolling cache breakpoint, `SummaryFacts`/`PayOutcome`/`RunResult` and session screenshots stayed in the code after the designs that used them were replaced | Human asked to remove unwanted code; grep showed no callers | Removed with their tests (D-33) |

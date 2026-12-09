@@ -5,7 +5,7 @@ from __future__ import annotations
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from agent.schemas.common import FROZEN, STRICT, PaymentStatus, RunStatus, Rupees
-from agent.schemas.page import PayOutcome, SummaryLine
+from agent.schemas.page import SummaryLine
 from agent.schemas.plan import Plan, PlanHistoryEntry
 from agent.settings import Config, load_settings
 
@@ -70,23 +70,13 @@ class PaymentAttempt(BaseModel):
     model_config = STRICT
 
     n: int = Field(ge=1)
-    amount: Rupees
-    outcome: PayOutcome | None = None  # None = clicked, result not seen yet (never re-pay on resume)
-
-
-class Order(BaseModel):
-    model_config = STRICT
-
-    id: str
-    total_inr: Rupees
-    status: str
+    amount: Rupees  # a pay request that passed the guard; never repeated on resume
 
 
 class Payment(BaseModel):
     model_config = STRICT
 
     attempts: list[PaymentAttempt] = Field(default_factory=list)
-    order: Order | None = None
     qr_sent: bool = False
 
 

@@ -51,7 +51,7 @@ def test_graph_run_is_traced_redacted_and_grouped_by_session(memory):
         def say(self, text): ...
 
     state = main.run_with("get 1 kg onions, call me on 9123456789", Chat(), "http://127.0.0.1:5050",
-                          config=config, models=llm.fake_models([reply], navigator=[call("report_at_summary")]),
+                          config=config, models=llm.fake_models([reply], navigator=[call("report", kind="blocked", message="x")]),
                           browser=store())
     spans = memory.get_finished_spans()
     assert {s.name for s in spans} >= {"ai-shopper-run", "planner", "planner.llm", "runner", "runner.llm", "tool_exec"}
@@ -68,3 +68,35 @@ def test_graph_run_is_traced_redacted_and_grouped_by_session(memory):
 def test_setup_is_idempotent(memory):
     settings = tracing.settings_from_env(PHOENIX)
     assert tracing.setup_phoenix(settings, exporter=memory) is tracing.setup_phoenix(settings, exporter=memory)
+
+
+def test_purchase_is_one_trace_with_named_tool_and_human_spans(memory):
+    from tests.fakes import RecordingChat, plan_json, reply_json
+
+    config = Config.model_validate(PHOENIX)
+    tracing.setup_phoenix(tracing.settings_from_config(config), exporter=memory, batch=False)
+    onion = [{"name": "onion", "qty": 1, "uom": "kg"}]
+    script = [call("goto", path="/?q=onion"), call("click", element_id=4), call("goto", path="/checkout"),
+              call("fill", element_id=2, text="{phone}"), call("click", element_id=3), call("request", what="otp"),
+              call("fill", element_id=2, text="{otp}"), call("click", element_id=3), call("request", what="approval"),
+              call("click", element_id=2), call("report", kind="done")]
+    chat = RecordingChat(otp_replies=["424242"], approval_replies=["yes"])
+    main.run_with("buy onions", chat, "http://127.0.0.1:5050", config=config, browser=store(signin_required=True),
+                  models=llm.fake_models([plan_json("buy", onion), reply_json("approve", onion)], navigator=script))
+    spans = memory.get_finished_spans()
+    assert len({s.context.trace_id for s in spans}) == 1  # resumes after OTP and approval stay in the run's trace
+    [root] = [s for s in spans if s.parent is None]
+    assert root.name == "ai-shopper-run" and root.attributes["shopper.outcome"] == "done"
+    assert root.attributes["shopper.total_inr"] == 65
+    names = [s.name for s in sorted(spans, key=lambda s: s.start_time)]
+    tools = [n for n in names if n.startswith("tool.")]
+    assert tools == ["tool.goto", "tool.click", "tool.goto", "tool.fill", "tool.click", "tool.request.otp", "tool.fill",
+                     "tool.click", "tool.request.approval", "tool.click", "tool.report.done"]
+    assert {"human.otp", "human.approval", "user.otp", "user.approval"} <= set(names)
+    by_id = {s.context.span_id: s for s in spans}
+    parent = {s.name: by_id[s.parent.span_id].name for s in spans if s.parent and s.name.startswith(("tool.", "human."))}
+    assert parent["tool.click"] == "tool_exec" and parent["human.approval"] == "human"  # nested under their node
+    [approval] = [s for s in spans if s.name == "user.approval"]
+    assert approval.attributes["output.value"] == "yes"
+    everything = json.dumps([dict(s.attributes) for s in spans])
+    assert "424242" not in everything

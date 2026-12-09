@@ -32,23 +32,13 @@ class Observation(BaseModel):
     errors: list[str] = Field(default_factory=list)
 
 
-class SignInPage(BaseModel):
-    """What the sign-in reader sees: which form is shown and which element ids to use — docs/ARCHITECTURE §10."""
-
-    model_config = STRICT
-
-    reasoning: str
-    kind: Literal["phone_form", "otp_form", "signed_in", "other"]
-    input_id: int | None = Field(default=None, description="Text box for the phone number or the code.")
-    submit_id: int | None = Field(default=None, description="Button that sends the form.")
-    error: str | None = Field(default=None, description="Error text shown on the page, if any.")
-
-
 class RunnerReport(BaseModel):
+    """How the run ended (runner report tools, or code in human/tool_exec)."""
+
     model_config = STRICT
 
     reasoning: str
-    kind: Literal["at_summary", "answered", "unavailable", "needs_signin", "blocked"]
+    kind: Literal["answered", "unavailable", "blocked", "done", "declined", "no_answer", "over_budget"]
     answer: str | None = None
     prices: list[dict[str, Any]] = Field(default_factory=list)
     unavailable_items: list[str] = Field(default_factory=list)
@@ -61,19 +51,3 @@ class SummaryLine(BaseModel):
     qty: float = Field(gt=0)
     line_total_inr: Rupees
 
-
-class SummaryFacts(BaseModel):
-    model_config = STRICT
-
-    lines: list[SummaryLine]
-    delivery_inr: Rupees
-    total_inr: Rupees
-    pay_button_text: str
-
-
-class PayOutcome(BaseModel):
-    model_config = STRICT
-
-    reasoning: str
-    kind: Literal["qr_shown", "total_changed", "gateway_error", "otp_required", "signed_out", "unknown"]
-    new_total_inr: Rupees | None = None

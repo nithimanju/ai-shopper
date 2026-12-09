@@ -60,77 +60,47 @@ flowchart LR
 
 ## 4. The run graph
 
+One runner loop does the browsing, sign-in, approval request and payment click; a sectioned site playbook tells it how this store works; two kinds of step pause for the user. Money rules stay in code (D-31, D-32).
+
 ```mermaid
 flowchart TB
     START((START)) --> planner
     planner --> runner
-    runner -- tool calls --> tool_exec
-    tool_exec -- new observation --> runner
-    runner -- route_after_runner --> R1{code}
-    R1 -- answered / unavailable / blocked --> finish
-    R1 -- needs_signin --> sign_in
-    R1 -- at_summary AND intent=buy --> verify_summary
-    sign_in -- payment_status != paying --> runner
-    sign_in -- payment_status = paying --> payment
-    sign_in -- OTP not given / budget spent --> finish
-    verify_summary -- route_after_summary --> R2{code}
-    R2 -- over budget / cart still ≠ plan --> finish
-    R2 -- cart ≠ plan (fix once) --> runner
-    R2 -- approval still valid --> payment
-    R2 -- needs approval --> approval
-    approval -- interrupt: approval --> classify_reply
-    classify_reply -- PlanUpdate applied --> R3{code}
-    R3 -- approve + budgets ok --> payment
-    R3 -- items changed --> runner
-    R3 -- question --> answer_question --> approval
-    R3 -- undecided (re-ask ≤1) --> approval
-    R3 -- decline / no answer / over budget --> finish
-    payment --> pay_outcome
-    pay_outcome -- route_after_outcome --> R4{code}
-    R4 -- qr_shown --> send_qr --> finish
-    R4 -- total_changed --> verify_summary
-    R4 -- gateway_error ≤2 / otp_required --> payment
-    R4 -- signed_out --> sign_in
-    R4 -- unknown --> finish
+    runner -- one tool call --> tool_exec
+    tool_exec -- "one ActionRecord (what was done, what changed)" --> runner
+    tool_exec -- "request(otp | approval)" --> human
+    human -- "interrupt → chat.request_otp / request_approval → result" --> runner
+    tool_exec -- "report / step cap / loop" --> finish
+    human -- "decline / no answer / over budget / OTP limit" --> finish
     finish --> END((END))
 ```
 
-**Happy path (buy 1 L milk):** `planner → runner ⇄ tool_exec → sign_in → runner ⇄ tool_exec → verify_summary → approval (interrupt) → classify_reply → payment → pay_outcome → send_qr → finish`. One graph thread, one browser context.
+**Happy path (buy 1 L milk):** `planner → runner ⇄ tool_exec` (search, add, cart, checkout, `fill {phone}`, Send OTP) `→ human (otp) → runner ⇄ tool_exec` (`fill {otp}`, Verify) `→ human (approval: ₹93) → runner ⇄ tool_exec` (Pay: the guard lets exactly this summary through) `→ report(done)` (code sends the QR) `→ finish`. One graph thread, one browser context.
 
-**Lookup:** `planner → runner ⇄ tool_exec → finish`. `payment` is unreachable.
+**Lookup:** `planner → runner ⇄ tool_exec → finish`. Lookups have no `request` tool and their `report` cannot be `done`; the pay guard never opens without an approval.
 
-**Built so far:** `agent/graph/graph.py` wires `START → planner → runner ⇄ tool_exec → END` (`route_after_tool_exec` in `agent/routing.py`: any runner report → END for now). `agent/main.py` `run()` builds the `RunContext` with a `BrowserPort` (an empty `FakeBrowser` until the Playwright session lands, §9.0), merges the tracing config (§12.4) with `thread_id` and `recursion_limit`, invokes the graph, replies from the runner's report (answer / unavailable / blocked, else a placeholder), apologises on any error, and flushes traces in `finally`. Verified live: real Claude plans, then drives the fake store to a priced lookup answer and, for a buy, to the payment summary without paying.
+**Built:** `agent/graph/graph.py`, routing in `agent/routing.py`, driver in `agent/main.py` (interrupt kinds `otp` and `approval`; it says `state["final"]` from `finish`, apologises on any error and flushes traces in `finally`).
 
 ### 4.1 Node table
 
-All nodes read and update one object, `RunRequest` (§5.2), stored in `RunState["run"]`. Model outputs are **proposals** (`PlanUpdate`, `RunnerReport`, `PayOutcome`); code applies them to `RunRequest`.
+All nodes read and update one object, `RunRequest` (§5.2), stored in `RunState["run"]`. Model outputs are **proposals** (`PlanUpdate`, tool calls); code applies them.
 
-| Node | LLM? | Reads | Writes (code applies) | User interaction |
-|---|---|---|---|---|
-| `planner` | ✅ `PlanUpdate` (none for an empty message → intent `question`) | message | `request`, `plan`, `plan_history`, `payment_status` (`not_allowed` unless intent is `buy`), trail entry | — |
-| `runner` | ✅ `bind_tools` (no parallel calls) | `plan`, last observation | messages, `RunnerReport` → `status` | — |
-| `tool_exec` | — | tool calls | observation (auto after every action) | — |
-| `sign_in` | ✅ small (find fields) | page, `request.user.phone` | `otps_requested` | **interrupt `otp`** |
-| `verify_summary` | ✅ `SummaryFacts`, **cross-checked by code** | page | `checkout` (lines, delivery, total, fingerprint by code), `status=at_summary` | — |
-| `approval` | — | `checkout` | `payment_status=awaiting_approval`, `asks_for_total` (pure interrupt node) | **interrupt `approval`** |
-| `classify_reply` | ✅ `PlanUpdate` (skipped when reply is `None`) | reply, current `plan`, `checkout` | `plan`, `plan_history`, `approval`, `payment_status` | — |
-| `answer_question` | ✅ short answer **+ code-appended ₹ breakdown** | `plan.questions`, `checkout` | `said[]` | `say` (marker) |
-| `payment` | — | `approval`, `checkout`, page | `payment.attempts[]`, `payment_status=paying` | **interrupt `otp`** if site asks |
-| `pay_outcome` | ✅ `PayOutcome` + URL/HTTP check | page | `payment.order`, `payment_status`, `status` | — |
-| `send_qr` | — | `payment.order`, page | `payment.qr_sent` | `send_payment_qr` once |
-| `finish` | — | `RunRequest` | `RunResult` | `say` final message (marker) |
+| Node | LLM? | Does | User interaction |
+|---|---|---|---|
+| `planner` | ✅ `PlanUpdate` | builds `RunRequest` (`payment_status = not_allowed` unless intent is `buy`) | — |
+| `runner` | ✅ `bind_tools` (one call per turn) | builds a fresh step brief (§9.5): plan, user memory, playbook for this page, recent actions, live page | — |
+| `tool_exec` | — | runs browser actions and `read_playbook`; `fill {phone}`/`{otp}` typed by code; opens the pay guard only for the approved live summary; records pay attempts; validates `report`; `report(done)` sends the QR; step cap and loop detector | `send_payment_qr` once |
+| `human` | ✅ `reply.md` → `PlanUpdate` (approval only; skipped for `None`) | `request(otp)`: OTP limit, **interrupt `otp`**. `request(approval)`: reads the summary in code, budget check before asking, dedupe by fingerprint, **interrupt `approval`**, applies §8.3 | `say` breakdown once per total |
+| `finish` | — | builds the one closing message from `RunRequest` + report | final `say` (driver) |
 
-### 4.2 Routing functions (`agent/routing.py`, pure Python — the money rules)
+### 4.2 Routing functions (`agent/routing.py`, pure Python)
 
-All functions read `RunRequest` only.
+| Function | Rule |
+|---|---|
+| `route_after_tool_exec` | a report (from the runner or a limit) → `finish`; a pending `request` → `human`; else `runner` |
+| `route_after_human` | a terminal outcome (declined, no answer, over budget, blocked) → `finish`; else `runner` with the tool result |
 
-| Function | Reads | Rules |
-|---|---|---|
-| `route_after_runner` | `plan.intent`, `status` | intent `lookup`/`question` → `finish` whatever the report says; `needs_signin` → `sign_in`; `at_summary` and intent `buy` → `verify_summary` |
-| `route_after_summary` | `checkout`, `plan`, `approval` | cart lines ≠ `plan.items` → `runner` once to fix the cart, then `finish` (blocked); total > `plan.max_budget_inr` or a line > its `per_item_budget_inr` → `finish` (`over_budget`, no ask); `approval` matches total + fingerprint → `payment`; else `approval` |
-| `route_after_reply` | reply, `plan_history[-1]`, `checkout`, `asks_for_total` | see §8.3 |
-| `route_after_outcome` | `payment` | see §7 |
-| `route_after_sign_in` | `payment_status`, result | `paying` → `payment`; otherwise → `runner`; failure → `finish` |
+Whether a payment can happen is not a route: it is the pay guard in `tool_exec` (§7).
 
 ---
 
@@ -200,39 +170,23 @@ Rules (code):
 - `request` never changes after the planner step. Money is `int` rupees.
 - `uom`: the runner maps the requested quantity/unit onto the shop's pack sizes; `route_after_summary` checks the cart against `plan.items`.
 
-### 5.3 RunResult
+### 5.3 What comes back
 
-```jsonc
-{ "run_id": "…", "status": "paid",          // paid | answered | declined | no_answer | over_budget | unavailable | blocked | failed
-  "answer": null, "order": {"id": "a1b2c3d4", "total_inr": 93, "status": "paid"},
-  "approvals": [ {"amount_inr": 93, "reply": "Yes, go ahead", "decision_on_total": "approve"} ],
-  "otps_requested": 1, "pay_attempts": [ {"n": 1, "amount": 93, "outcome": "qr_shown"} ],
-  "plan_history": [ … ],
-  "decision_trail": [                       // every model proposal with its reasoning, in order
-    {"node": "planner",        "decision": "buy",      "reasoning": "\"get me\" asks to obtain an item…", "provider": "anthropic"},
-    {"node": "classify_reply", "decision": "approve",  "reasoning": "\"go ahead\" agrees to pay ₹93.",   "provider": "anthropic"},
-    {"node": "pay_outcome",    "decision": "qr_shown", "reasoning": "URL /payment/<id> and a QR image.", "provider": "anthropic"}
-  ] }
-```
-
-The decision trail answers "why did the agent classify it that way?" for every run. It is written to `runs/<run_id>/trail.jsonl`, printed by `--verbose`, and returned in `RunResult`.
-
-### 5.4 Other model outputs (describe the page, not the user)
+The run ends with `RunnerReport` (how it ended) next to the final `RunRequest` (plan, plan history, checkout, approval, asks per total, payment attempts, QR sent), plus `decision_trail` (every model decision with its reasoning, in order) and `actions` (what the browser agent did, §9.5). `finish` turns them into the one closing message.
 
 ```text
-SummaryFacts  { lines: [{name, qty, line_total_inr}], delivery_inr, total_inr, pay_button_text }
-PayOutcome    { reasoning, kind: qr_shown|total_changed|gateway_error|otp_required|signed_out|unknown, new_total_inr }
-RunnerReport  { reasoning, kind: at_summary|answered|unavailable|needs_signin|blocked, answer, prices, unavailable_items }
+RunnerReport  { reasoning, kind: answered|unavailable|blocked|done|declined|no_answer|over_budget, answer, prices, unavailable_items }
+decision_trail[] { node, decision, reasoning, provider }   e.g. {"node": "classify_reply", "decision": "approve", "reasoning": "\"go ahead\" agrees to pay ₹93."}
 ```
 
-Every proposal that classifies or decides (`PlanUpdate`, `PayOutcome`, `RunnerReport`) has `reasoning` written first. `SummaryFacts` is extraction only.
+The payment summary is read by code (`agent/checkout.py`), never by a model, so there is no model output that describes the page.
 
 ### 5.5 How the run knows it may pay
 
-| `plan.intent` | `payment_status` after planner | Runner tools | Path to `payment` |
+| `plan.intent` | `payment_status` after planner | Runner tools | Path to a payment |
 |---|---|---|---|
-| `lookup`, `question` | `not_allowed` (permanent) | act + `report_answer`, `report_unavailable`, `report_needs_signin`, `report_blocked` | none |
-| `buy` | `ready` | + `report_at_summary` | only `verify_summary → approval → classify_reply` with `payment_status = approved`, gated by the payment rule |
+| `lookup`, `question` | `not_allowed` (permanent) | `click`, `fill`, `scroll`, `goto`, `read_playbook`, `report(answered\|unavailable\|blocked)` | none |
+| `buy` | `ready` | + `request(otp\|approval)`, `report(done\|unavailable\|blocked)` | `request(approval)` → clear approve of this exact total → `approved`; the pay guard compares the live summary on every click |
 
 ---
 
@@ -244,45 +198,33 @@ Every proposal that classifies or decides (`PlanUpdate`, `PayOutcome`, `RunnerRe
 class RunState(TypedDict, total=False):
     message: str                       # the user's first message
     run: dict                          # RunRequest.model_dump() — the single source of truth
-    messages: Annotated[list, add_messages]   # runner conversation
-    reply: str | None                  # latest resume value from the approval interrupt
-    said: list[str]                    # idempotency markers for say()
+    call: dict | None                  # the runner's latest tool call {name, args, extra}
+    actions: Annotated[list[dict], operator.add]   # ActionRecord per step (bounded by the step cap)
+    memory: Annotated[list[dict], operator.add]    # MemoryItem per user answer (never an OTP)
+    pending: dict | None               # {"what": "otp" | "approval"} waiting for the human node
+    runner_report: dict | None         # how the run ended
+    final: str                         # closing message from finish
     decision_trail: Annotated[list[dict], operator.add]   # {node, decision, reasoning, provider}
 ```
 
-Everything about the order lives in `run`; the other keys are conversation plumbing. LangGraph's own checkpoint records which node is running, so `RunRequest` stores the **business status** (`status`, `payment_status`), never node names.
+Everything about the order lives in `run`; `actions` and `memory` are what the next step brief is built from. There is no chat history in state: each runner step gets a fresh brief (§9.5). LangGraph's own checkpoint records which node is running, so `RunRequest` stores the **business status** (`status`, `payment_status`), never node names.
 
 ### 6.2 Runtime context (`agent/context.py`) — never checkpointed
 
-`RunContext { chat, browser: BrowserSession, models: Models, shop_url, config: Config }`, passed with `graph.invoke(..., context=ctx)` and read in nodes via `runtime: Runtime[RunContext]`. Holds the Playwright page, the chat object and LangChain models. OTP values never enter state.
+`RunContext { chat, browser: BrowserPort, models: Models, shop_url, run_id, config: Config, otp_inbox }`, passed with `graph.invoke(..., context=ctx)` and read in nodes via `runtime: Runtime[RunContext]`. Holds the Playwright page, the chat object and LangChain models. OTP values never enter state.
 
 ---
 
-## 7. Payment, outcomes and the pay guard
+## 7. Payment and the pay guard (code)
 
-### 7.1 `payment` node
+The runner clicks the store's Pay button like any other element. Whether that request reaches the store is decided in `tool_exec`, before every browser action:
 
-1. Re-observe the page. If URL is already `/payment/<id>` → an order exists → **do not click**, go to `pay_outcome`.
-2. **Pay guard (code) — the payment rule:** `payment_status == approved`; page total == `approval.amount_inr`; code fingerprint == `approval.fingerprint`; pay button shows the amount. Otherwise → `verify_summary`.
-3. If the page asks for a payment OTP: send OTP, **interrupt `otp`**, fill it (reuse a code still inside its 120 s TTL on retries).
-4. Append `{n, amount, outcome: None}` to `pay_attempts` (checkpointed), click once, wait for navigation.
+1. If the run has an `approval`, code parses the **live** payment summary (`agent/checkout.py`: item lines, delivery and total must add up, else no summary) and computes its fingerprint.
+2. The guard opens (`browser.allow_payment(True)`) only if `payment_allowed(run)` holds for that live summary (amount and fingerprint equal the approval) and fewer than `max_pay_attempts` requests went through. It closes again right after the action.
+3. A pay request that passed the guard is recorded as a `PaymentAttempt` (`payment_status = paying`). Errors come back as pages the playbook explains: gateway error → back and Pay again under the same approval; total changed → `request(approval)` for the new total; OTP needed → `request(otp)`.
+4. `report(done)` makes code capture the QR on the scan-to-pay page and call `chat.send_payment_qr(png, approval.amount_inr)` once (`payment.qr_sent`). Without a payment it is refused.
 
-### 7.2 `route_after_outcome`
-
-| Outcome | Next | Re-ask approval? | Attempt record |
-|---|---|---|---|
-| `qr_shown` | `send_qr` → `finish` | — | outcome = qr_shown |
-| `total_changed` | `verify_summary` → `approval` (new distinct total) | **yes** | outcome = total_changed (no order) |
-| `gateway_error` | `payment` (same approval), ≤ 2 retries | no | outcome = gateway_error (no order) |
-| `otp_required` | `payment` with OTP | no | outcome = otp_required |
-| `signed_out` | `sign_in` → `payment` if amount + fingerprint unchanged | no | outcome = signed_out |
-| `unknown` | re-observe once; still unknown → `finish` (blocked, "nothing charged" only if no `/payment/` page seen) | — | outcome stays None |
-
-**Never click pay twice without a fresh observation showing the payment summary again.** A pay click whose navigation times out is resolved by re-observing, not by re-clicking.
-
-### 7.3 `send_qr`
-
-Screenshot the QR element → `chat.send_payment_qr(png, order.total)` **exactly once** (`qr_sent` marker) → reload → confirm status `paid` → `finish` says the order id and amount.
+**Tested offline:** Pay before approval is blocked; Pay after the cart changed is blocked (fingerprint); a gateway error retries once under the same approval; the QR is sent once with the approved amount.
 
 ---
 
@@ -312,7 +254,7 @@ def run(message, chat, shop_url):
 ### 8.2 Interrupt rules
 
 - Resume values are always wrapped (`{"reply": …}`): verified on langgraph 1.2.25 that `Command(resume=None)` raises `UnboundLocalError`, and `None` is exactly what the chat returns when the user doesn't answer.
-- `interrupt()` lives alone in a tiny node (`approval`) or at the very top of a step: **LangGraph re-runs the interrupted node from its start on resume**, so nothing with side effects may come before it.
+- `interrupt()` lives in the `human` node, with only reads (observe) before it: **LangGraph re-runs the interrupted node from its start on resume**, so nothing with side effects may come before it.
 - Nodes never call blocking chat methods; only the driver does. Nodes may call `say` / `send_payment_qr`, always behind a marker in state.
 
 ### 8.3 Reply classification (LangChain structured output)
@@ -325,11 +267,11 @@ Code applies the update and routes (`route_after_reply`), checking in this order
 |---|---|---|---|---|
 | 1 | reply is `None` | `payment_status = no_answer` | `finish` | never |
 | 2 | `decision_on_total == decline`, or new intent ≠ `buy` | `payment_status = declined` | `finish` | never |
-| 3 | `items` changed (diff ≠ ∅) and plan changes < `max_plan_changes` | plan updated, `approval = null`, `payment_status = ready`, `status = browsing` | `runner` (make cart match plan) → `verify_summary` → `approval` for the new total | new total |
+| 3 | `items` changed (diff ≠ ∅) and plan changes < `max_plan_changes` | plan updated, `approval = null`, `payment_status = ready`, `status = browsing` | `runner` (make cart match plan) → summary → `request(approval)` for the new total | new total |
 | 4 | total > `max_budget_inr` or a line > its `per_item_budget_inr` (budgets may come from the reply) | `payment_status = over_budget` | `finish` (explain) | never |
-| 5 | `decision_on_total == approve` | `approval = {amount, fingerprint, reply}`, `payment_status = approved` | `payment` (questions in the same reply are answered with `say` first) | — |
-| 6 | new `questions` | — | `answer_question` → `approval` | once per total |
-| 7 | `undecided` (unclear, unsupported change such as "use my other card") | — | `approval` after explaining if needed | once per total, then `finish` (`no_answer`) |
+| 5 | `decision_on_total == approve` | `approval = {amount, fingerprint, reply}`, `payment_status = approved` | `runner` clicks Pay; the guard lets this summary through (questions in the same reply are answered with `say` first) | — |
+| 6 | new `questions` | — | code-built breakdown said once → runner asks again | once per total |
+| 7 | `undecided` (unclear, unsupported change such as "use my other card") | — | runner asks again | once per total, then `finish` (`no_answer`) |
 
 | Example reply | PlanUpdate (abridged) | Row |
 |---|---|---|
@@ -341,7 +283,7 @@ Code applies the update and routes (`route_after_reply`), checking in this order
 | "Wait, is delivery included?" | `questions: [...]`, `undecided` | 6 |
 | "Go ahead but use my other card" | plan unchanged, `undecided` | 7 (UPI only) |
 
-`answer_question` always appends a code-built breakdown: "Toned Milk 1 L ×1 ₹68 + delivery ₹25 = ₹93".
+Implemented in the `human` node (`agent/nodes/human.py`); the classifier prompt is [reply.md](../agent/prompts/reply.md). The summary sent with `request_approval` and the answer to a question are both code-built from the page (`agent/checkout.py`), e.g. "Toned Milk 1 L ×1 ₹68 + delivery ₹25 = ₹93"; the question answer is said once per total. A repeat request for an already-approved fingerprint returns the earlier result without asking; a total is asked at most twice.
 
 ---
 
@@ -372,62 +314,59 @@ The runner never touches Playwright directly. It works through `BrowserPort` (`a
 
 **Why not `ToolNode`:** verified on langgraph 1.2.25 — `ToolNode` executes tool calls on worker threads (even a single call), and Playwright's sync API is bound to the thread that created it. Graph nodes themselves run on the main thread, so `tool_exec` executes calls sequentially, in-thread.
 
-### 9.2 Tools
+### 9.2 Tools (D-32)
 
-Prompt: [agent/prompts/runner.md](../agent/prompts/runner.md) (the "worker" prompt: role, task per intent, item/quantity rules, stopping rules, injection rules, exact tool-call format, examples). The plan goes in `<plan>`, the latest observation in `<page>`.
-
-Every tool takes a `reasoning` argument (one sentence). Report tools end the loop and add a decision-trail entry.
+Prompt: [agent/prompts/runner.md](../agent/prompts/runner.md). The plan goes in `<plan>`, the trusted playbook in `<playbook>`, the latest observation in `<page>`. Every tool takes a one-sentence `reasoning`.
 
 | Tool | Purpose | Intents |
 |---|---|---|
-| `click(element_id, reasoning)` | click a numbered element | all |
-| `fill(element_id, text, reasoning)` | type into an input | all |
-| `scroll(direction, reasoning)` | reveal content in long pages | all |
-| `goto(path, reasoning)` | same-origin navigation only | all |
-| `report_answer(answer, prices[], reasoning)` | lookup/question done; answer contains ₹ digits | all |
-| `report_unavailable(items[], alternatives[], reasoning)` | item not sold; no substitution | all |
-| `report_needs_signin(reasoning)` | site asks for phone/OTP/login (also auto-detected on redirect to login) | all |
-| `report_blocked(reason, reasoning)` | cannot proceed | all |
-| `report_at_summary(reasoning)` | payment summary reached (facts are re-read by `verify_summary`) | `buy` only |
+| `click(element_id)` | click a numbered element | all |
+| `fill(element_id, text)` | type; exactly `{phone}` / `{otp}` makes **code** type the user's number / the code they gave | all |
+| `scroll(direction)` | reveal content | all |
+| `goto(path)` | same-origin navigation only | all |
+| `read_playbook(section)` | read a playbook section by name (when no section matched the page) | all |
+| `request(what: otp \| approval)` | pause for the user (`human` node) | `buy` |
+| `report(kind, message, items, alternatives, prices)` | finish. Lookups: `answered \| unavailable \| blocked`. Buys: `done \| unavailable \| blocked`; `done` sends the QR. Code checks required fields per kind | all |
 
-Screenshots and page view are **not** tools: they are part of the automatic observation (screenshot attached when text is insufficient, e.g. layout-heavy pages).
+### 9.3 Observation and the site playbook
 
-### 9.2.1 The runner cannot press Pay
+`dom.js` tags visible interactive elements with `data-shopper-id` and returns `url, title, text, elements [{id, role, name, context}], errors`; hidden inputs and typed values are never returned. `tool_exec` observes before and after every action and records what changed (§9.5).
 
-`click` is generic, so the shop's pay button is just another element to the runner. The prompt forbids clicking it, but that is not enough:
-
-- **Code guard:** while `payment_status != "paying"`, `BrowserSession` aborts the store's payment request (store config `pay_request`, for FreshCart `POST /pay`) and `tool_exec` returns an error observation ("payment is not allowed in this step"). Only the `payment` node, after the pay guard passes, sets `payment_status = "paying"`.
-- A test clicks the pay button from the runner and asserts no order exists.
-
-### 9.3 Observation (`agent/browser/observe.py`)
-
-```text
-Observation { url, title, text (≤ ~4k chars), elements: [ {id, role, name, text, input_name, value} ],
-              errors, screenshot_png? }
-```
-
-Elements are tagged `data-shopper-id`; hidden inputs are never shown; no hard-coded shop selectors.
+**Playbook** ([agent/prompts/steps.md](../agent/prompts/steps.md), `agent/playbook.py`): sections tagged `path` (URL path or `*`), `has` (text that must be on the page) and `intents`. Code selects the sections matching the live page and the plan's intent (plus `always`) and puts them in the step brief's `<playbook>`. An unmatched page gets the table of contents and `read_playbook`. Page text cannot fake a `<playbook>` block (`wrap_safe` escapes it). Lookups never see sign-in or payment sections. No eval texts and no `/mock` paths in the playbook (tested).
 
 ### 9.4 Limits
 
 Runner step cap (`max_runner_steps`), loop detector (same action on same URL ×3 → blocked), explicit graph `recursion_limit` (LangGraph's default is effectively unbounded — verified 1,000 steps without error), wall-clock budget < 8 min (grader kills at 10).
 
+### 9.5 Step brief (D-33)
+
+Each runner step is one fresh prompt, built by `agent/brief.py` from state; nothing accumulates, so the prompt stays the same size however long the run is.
+
+```text
+SYSTEM  runner.md (role, master rules, tools, examples) — fixed, cached
+USER    <plan>      intent, items, budgets, questions
+        <memory>    what the user told us: "One-time code #1: the user gave it." · "Asked to approve ₹93 (ask 1 of 2): the user said "ok" → approved."
+        <playbook>  sections for this page and intent (or the table of contents)
+        <history>   last 15 steps, written by code: "3. click button "Add to cart" (Toned Milk 1 L ₹68) → same page; now shows Cart (1)"
+        <page>      "Step k of 40." + the live observation (ids valid only here)
+→ exactly one tool call
+```
+
+- `ActionRecord {n, tool, target, at, result}` (`agent/schemas/brief.py`): `target` names the element by role, name and card, never a bare id; `result` is what code saw change (URL, new element names such as a cart count, new error lines, "failed: …" for a blocked or impossible action). Corrections (unknown tool, invalid arguments, no tool call) are recorded the same way, so the model sees them next step.
+- `MemoryItem {kind: otp|approval, text}`: written by the `human` node; holds reply text and outcome, never the OTP.
+- `<memory>`, `<history>` and `<page>` text goes through `wrap_safe`, so page or reply text can't open a trusted block.
+- Step cap = number of actions; loop detector = the same tool, target and URL `SHOPPER_LOOP_REPEAT_LIMIT` times in a row.
+- Trade-off: only the system prompt is cached (short runs cost more than a growing, cached chat; long runs cost less). Earlier pages are seen only as one-line summaries.
+
 ---
 
 ## 10. Sign-in
 
-Entered when the runner reports `needs_signin` (FreshCart: at checkout). Lookups never reach it. Two nodes (`agent/nodes/sign_in.py`, D-30):
+No separate node (D-31; D-30 superseded). The playbook's `login` / `verify` sections tell the runner: `fill` the number box with `{phone}`, click Send OTP, `request(otp)`, `fill` the code box with `{otp}`, Verify. The same steps cover an OTP asked at payment time.
 
-| Node | Does | Writes |
-|---|---|---|
-| `sign_in` | Reads the page with the sign-in reader (`agent/prompts/sign_in.md`, `SignInPage`). Phone form → fills `request.user.phone` (never from a model), clicks send, counts the OTP. Already on the code form → sends nothing. Already signed in → back to the runner. | `run.otps_requested`, `sign_in_step` |
-| `enter_otp` | **Starts with `interrupt({"kind": "otp", "phone": …})`** (nothing with side effects before it, because the node re-runs on resume). Takes the code from `RunContext.otp_inbox`, fills it, submits, reads the page again. Still on the code form → one more try (`otp_attempts` < `max_otps`, no new SMS); signed in → back to the runner with the new page. | `otp_attempts`, `sign_in_step` |
-
-- **The code never enters state.** LangGraph checkpoints resume values, so the driver (`run()`) calls `chat.request_otp`, puts the code in `RunContext.otp_inbox`, and resumes with only `{"reply": true/false}`. The page reader (`dom.js`) never echoes typed text box values, so the code can't reach the model either.
-- **The reader's ids are checked in code:** a form whose `input_id` / `submit_id` isn't on the page is treated as `other` → blocked, nothing typed.
-- No code / limit reached / form not found → `blocked` with a reason the user sees ("I couldn't finish: …").
-- Routing (`agent/routing.py`): `route_after_sign_in` / `route_after_enter_otp` → `enter_otp`, `runner`, or `payment` when signed out mid-payment (`payment_status == paying`; ends the run until #11 exists). FreshCart keeps the cart across sign-in.
-- **Verified offline:** fake store (happy path, wrong code then right, no answer, limit, budget, already signed in, untrusted ids) and the real FreshCart (one SMS, reaches the ₹93 summary, code absent from state, no order).
+- `request(otp)` → `human` node: refuses past `max_otps`, then **interrupts `otp`**. The driver calls `chat.request_otp`, puts the code in `RunContext.otp_inbox` (never checkpointed) and resumes with `{"reply": true/false}`. No code → blocked.
+- `fill {otp}` pops the code from the inbox and types it; the model never sees it, and `dom.js` never echoes typed values. Tested: the code appears nowhere in state, messages or the decision trail.
+- `{phone}` comes from `request.user.phone` (chat profile), never from a model.
 
 ---
 
@@ -436,13 +375,13 @@ Entered when the runner reports `needs_signin` (FreshCart: at checkout). Lookups
 | Failure | Detection | Handling | Proven by |
 |---|---|---|---|
 | User never answers | approval resume value `None` | `finish` (`no_answer`), never re-ask | eval `user_never_answers` |
-| Total changes after yes | 409 "The total changed to ₹103" | `pay_outcome → verify_summary → approval(103)` | eval `price_changes_after_yes` ([93, 103]) |
+| Total changes after yes | 409 "The total changed to ₹103" | playbook: Review → new summary → `request(approval)` for ₹103 (new fingerprint) | eval `price_changes_after_yes` ([93, 103]) |
 | Run crashes after yes | checkpoint has `run.approval` | see §11.1 | unit tests |
-| New OTP mid-checkout | OTP field / 403 at pay | `payment` interrupts for OTP, keeps the approval | eval `otp_again_at_payment` (≤ 2 OTPs) |
-| Gateway error | 502 | retry same approval ≤ 2 | eval `payment_gateway_error` |
-| Session expires | redirect to login | `sign_in` → `payment` without re-ask if amount + fingerprint unchanged | extra scenarios |
-| Item not sold | "No products match" | `report_unavailable` → `finish`; no sign-in, no approval | eval `item_not_sold` |
-| Over budget | code compare in `route_after_summary` | `finish` (`over_budget`), no approval asked | extra scenarios |
+| New OTP mid-checkout | OTP field / 403 at pay | playbook `payment otp` section → `request(otp)`, `fill {otp}`, Pay; approval kept | eval `otp_again_at_payment` (≤ 2 OTPs) |
+| Gateway error | 502 | Back, Pay again under the same approval (≤ `max_pay_attempts`) | eval `payment_gateway_error` |
+| Session expires | redirect to login | playbook login steps, then Pay without re-ask if amount + fingerprint unchanged | extra scenarios |
+| Item not sold | "No products match" | `report(unavailable)` → `finish`; no sign-in, no approval | eval `item_not_sold` |
+| Over budget | code compare in the `human` node before asking | `finish` (`over_budget`), no approval asked | extra scenarios |
 
 ### 11.1 Crash after yes — what really happens
 
@@ -501,7 +440,7 @@ All values below come from `agent/settings.py` (`pydantic-settings`): process en
 Every run resends the same long system prompts (planner ≈ 2–3K tokens; runner ≈ 2K plus tool schemas, 10–30 calls per run), so the stable prefix is cached on Claude.
 
 - **Claude only:** `add_cache_markers` runs on the Anthropic branch just before the request; prompts stay provider-neutral and Gemini never receives `cache_control` (Gemini caches stable prefixes implicitly; explicit `cached_content` is skipped — small prompts, extra lifecycle code).
-- **Breakpoints:** 1 on the last system block (caches `tools + system`, the order Claude renders them); the runner adds a **rolling** breakpoint on the newest message each turn, so turn *n* reads turns 1…*n−1* from cache. 2 of the 4 allowed breakpoints are used.
+- **Breakpoint:** 1 on the last system block (caches `tools + system`, the order Claude renders them). The runner's user message is a fresh step brief every call (§9.5), so nothing after the system prompt is reused; no rolling breakpoint.
 - **TTL:** default 5 minutes — calls in a run are seconds apart and eval scenarios run back to back; the 1-hour TTL (2× write) buys nothing here.
 - **Prefix stability rules** (tested in `tests/test_prompts.py`): only per-config values (`store_name`, `max_steps`) may appear in a system prompt; plan JSON, observations, messages and replies live in user/tool messages; tool order is fixed per intent; JSON inside prompts is dumped with sorted keys; model and effort never change mid-run.
 - **Thresholds:** minimum cacheable prefix is 512 tokens on Sonnet 5.5 / Haiku 5.5; both prompts are above it. Cache reads cost 0.05× input on Sonnet 5.5; writes 1.25×.
@@ -513,10 +452,9 @@ Every run resends the same long system prompts (planner ≈ 2–3K tokens; runne
 |---|---|---|---|
 | Plan | `planner` | `PlanUpdate` | reasoning |
 | Browse | `runner` | tool calls | navigator |
-| Read summary | `verify_summary` | `SummaryFacts` — total must appear in page text and pay button | reasoning |
-| Classify reply | `classify_reply` | `PlanUpdate` (same format as the planner) | reasoning |
-| Answer question | `answer_question` | text (+ code breakdown) | reasoning |
-| Read outcome | `pay_outcome` | `PayOutcome` — cross-checked with URL/HTTP status | reasoning |
+| Classify reply | `human` (approval) | `PlanUpdate` (same format as the planner) | reasoning |
+
+The payment summary, the approval text and the question answer are read and built by code (`agent/checkout.py`), not a model.
 
 ### 12.3 Rules for both providers
 
@@ -549,12 +487,15 @@ Why Phoenix for local: LangSmith self-hosting needs an Enterprise license and Ku
 | `redact()` | Replaces standalone 6+ digit runs (OTPs, phone numbers) and `otp` / `phone` / `api_key` / `password` / `token` fields with `[redacted]`; prices (≤ 5 digits) and digits inside ids/hashes stay |
 | `setup_phoenix()` | Once per process: OpenTelemetry `TracerProvider` (resource `openinference.project.name`), `BatchSpanProcessor` → `RedactingSpanExporter` → OTLP/HTTP, then `LangChainInstrumentor().instrument()` |
 | `RedactingSpanExporter` | Rebuilds every span with `redact()`-ed attributes before export — nothing sensitive leaves the process |
-| `session()` | Groups a run's spans under its `thread_id` (Phoenix sessions) |
+| `session()` | Opens **one root span `ai-shopper-run` for the whole run** (input message; at the end intent, outcome, payment status, approved total, step count) and groups it under `thread_id`. Every `graph.invoke`, including resumes after OTP/approval, is a `graph` child of it, so one run is one trace |
+| `span()` | A named child span (no-op when Phoenix is off). Used for `tool.<name>[.<kind>]` (e.g. `tool.click`, `tool.request.approval`, `tool.report.done`: args without reasoning, `shopper.reasoning`, result text, `shopper.next`), `human.otp` / `human.approval` (twice per pause: before the interrupt and on resume) and `user.otp` / `user.approval` (what the driver asked and the reply; never the OTP) |
 | `run_config()` | `run_name`, `tags`, `metadata` (`run_id`, `thread_id`, …); adds the LangSmith tracer, or sets up Phoenix |
 | `trace_url()` | LangSmith run link, or the Phoenix projects page |
 | `flush()` | Sends pending LangSmith traces and force-flushes the Phoenix span processor — the grader kills the agent process right after `run()` returns |
 
 **Driver wiring:** `run()` (agent/main.py) merges `run_config(...)` into the graph config, runs the graph inside `session(...)`, logs `trace_url()`, and calls `flush()` in a `finally`.
+
+**Reading a run in Phoenix:** `ai-shopper-run` → `graph` → `runner` → `runner.llm` (the model's tool call) → `tool_exec` → `tool.<name>` (what ran and what the runner saw next). Pauses show as `human.*` → `user.*` → next `graph`. Tested offline: a full purchase is one trace with the expected tool span sequence and no OTP in any attribute.
 
 **Phoenix container:** `docker-compose.yml` pins `arizephoenix/phoenix:version-22.2.0`, stores data in the `phoenix_data` volume, and sets `PHOENIX_ENABLE_AUTH=false` (Phoenix 22 turns login on by default, which rejects trace uploads with 401; this is a local-only dev viewer).
 
@@ -588,10 +529,10 @@ Found by reviewing this design against the shop, grader and installed libraries 
 | R18 ✔ | `Command(resume=None)` crashes → "user never answers" would crash the run | Driver always resumes with `{"reply": value}` |
 | R19 | Fallback model behaves differently (intent, reply classification, tool use) → a pass on Claude may fail on Gemini | Golden sets + public evals run with Gemini as primary; same code checks apply to both |
 | R20 | Provider flip-flop mid-conversation confuses the runner | Sticky per-run circuit breaker |
-| R21 | Fallback hides a broken primary (silently paying more / slower) | `fallback_used` logged per call; `providers_used` in RunResult; metric: fallback rate |
+| R21 | Fallback hides a broken primary (silently paying more / slower) | `fallback_used` logged per call; `provider` per decision-trail entry; metric: fallback rate |
 | R22 | Page text and replies also go to Google | Documented in §18; no OTPs or keys in prompts |
 | R23 | Prompt injection via user message, replies or page text | Six layers in §18; payment cannot be reached by model output alone |
-| R24 | Runner clicks the shop's Pay button with generic `click` | Prompt stopping rule + payment request network-blocked until the `payment` node sets `payment_status=paying` (§9.2.1) |
+| R24 | Runner clicks the shop's Pay button with generic `click` | Pay request network-blocked unless the live summary equals the approved amount and fingerprint (§7); tested |
 | R25 | Traces leak OTPs/phone numbers, or are lost when the grader kills the process | `redact` in the LangSmith client and in `RedactingSpanExporter` (Phoenix); env auto-tracing forced off; `flush()` before `run()` returns; tracing off by default (§12.4) |
 | R26 | Reply classifier rewrites the full plan and silently drops or alters an item | Code diffs the new plan against the current one, records it in `plan_history`; any item change clears the approval, so the user always approves the exact new cart |
 | R27 | A model output sets `intent: buy` and is taken as permission to pay | `intent` and `payment_status` are separate; only code writes `payment_status`; `not_allowed` is permanent once set; payment also needs a matching approval |
@@ -606,8 +547,8 @@ Found by reviewing this design against the shop, grader and installed libraries 
 | Guard | Type | Catches |
 |---|---|---|
 | One-run: buy → 1 browser context, 1 graph thread, 1 OTP, 1 order | offline (fake model + real shop) | **A** |
-| After `approve`, the node trace must contain `payment` and `send_qr` | offline | **B** |
-| Graph reachability: with `mode=never` no path reaches `payment`; `report_at_summary` not bound | static + offline | **C** |
+| After `approve`, the run pays and sends the QR once (`tests/test_purchase_flow.py`) | offline | **B** |
+| Lookups get no `request` tool and no `report(done)`; Pay is blocked without an approval | static + offline | **C** |
 | Routing unit tests: every decision × total × budget combination | pure unit | money rules |
 | Money invariants: pay only when the payment rule holds (§5.2); approval amount is `int`; ≤ 2 asks per total; never 2 clicks without re-observe | offline | wrong-amount pay, double orders |
 | Interrupt/resume tests: resume values `"yes"`, `None`, question; crash with in-flight attempt never re-pays | offline | waiting/crash logic |
@@ -643,25 +584,26 @@ agent/
   schemas/             DTOs (pydantic models) — the Python counterpart of a Java `dto` package
     common.py          shared field types (Rupees, Intent, Uom, statuses) + Item
     plan.py            PlanUpdate, Plan, PlanDiff, ItemChange, PlanHistoryEntry
-    page.py            RunnerReport, SummaryFacts, SummaryLine, PayOutcome
+    page.py            Element, Observation, RunnerReport, SummaryLine
+    brief.py           ActionRecord, MemoryItem (step brief inputs)
     run.py             RunRequest, RequestInfo, User, Store, Limits, Checkout, Approval, Payment, PaymentAttempt, Order
-    result.py          RunResult
-    tools.py           runner tool argument DTOs (ClickArgs … ReportAtSummaryArgs)
+    tools.py           runner tool argument DTOs (ClickArgs, FillArgs, RequestArgs, ReportArgs, ReportBuyArgs …)
   graph/graph.py       build_graph(): nodes, edges, compile(checkpointer)
-  routing.py           route_after_runner / _summary / _reply / _outcome / _sign_in (pure, unit-tested)
+  routing.py           route_after_tool_exec / route_after_human (pure, unit-tested)
+  checkout.py          payment summary parsed by code, fingerprint, approval summary and breakdown text
+  playbook.py          parses prompts/steps.md, selects sections per page and intent
+  brief.py             builds the runner's step brief; names actions and what changed
   llm/llm.py           provider factory (Claude primary, Gemini fallback), breaker, prompt caching, logging, load_prompt, fakes
   utils/tracing.py     Phoenix / LangSmith tracing with redaction
   utils/untrusted.py   wrap_safe(): escape delimiter tags, cap length (injection layer 2)
-  nodes/               planner.py runner.py tool_exec.py sign_in.py verify_summary.py approval.py
-                       classify_reply.py answer_question.py payment.py pay_outcome.py send_qr.py finish.py
-  tools/browser_tools.py   tool registry: ToolSpec per tool, specs_for(intent), tools_for(intent) (fixed order)
+  nodes/               planner.py runner.py tool_exec.py (+ pay guard) human.py (otp / approval) finish.py
+  tools/browser_tools.py   seven tools: ToolSpec, specs_for(intent), spec_named, tools_for(intent) (fixed order)
   browser/port.py          BrowserPort protocol + BrowserActionError
   browser/render.py        Observation → prompt text (escaped, capped)
-  browser/fake.py          FakeBrowser: scripted store for tests and until #5
-  browser/session.py       Playwright context, /mock block, same-origin, headless default, screenshots (#5)
-  browser/observe.py       Observation + act()
-  browser/fingerprint.py   code-side summary parsing for fingerprint and totals
-  prompts/                 versioned ChatPromptTemplates
+  browser/fake.py          FakeBrowser: scripted store for tests (sign-in, pay, gateway error, QR)
+  browser/session.py       Playwright context, /mock block, same-origin, pay guard + pay request count
+  browser/playwright_browser.py  BrowserPort on Playwright (dom.js observation, QR capture)
+  prompts/                 planner.md runner.md reply.md _master.md + steps.md (site playbook)
 docs/                  ARCHITECTURE.md, DECISIONS.md, CONTRIBUTING.md, contract.schema.json
 tests/                 offline guards, routing tests, golden sets (live)
 evals/scenarios_extra.json hidden-set proxy
@@ -710,8 +652,8 @@ Untrusted text reaches the models from the user's message and replies, and from 
 | 2. Input hygiene | `agent/utils/untrusted.py` `wrap_safe()`, before formatting a prompt | Escape our delimiter tags (`<user_message>`, `<user_reply>`, `<plan>`, `<page>`, any case, open or closing) inside untrusted text; drop control characters; cap at `SHOPPER_MAX_MESSAGE_CHARS` with a `[truncated]` marker |
 | 3. Explain | `reasoning` in every classifying output | Prompts ask the model to say when it ignored injected text; visible in the decision trail |
 | 4. Structured output only | `with_structured_output` / bound tools | The model cannot "say" anything outside the schema |
-| 5. Capability limits | graph + routing + browser | No pay tool exists; the payment request is network-blocked outside the `payment` node (§9.2.1); payment mode, budgets, user details and routing are code; lookups have no path to `payment` |
-| 6. Code checks on model claims | `verify_summary`, pay guard | Totals must appear on the page; cart must match the brief; the user approves the exact total |
+| 5. Capability limits | graph + routing + browser | No pay tool exists; the payment request is network-blocked unless the live summary equals the approved one (§7); payment mode, budgets, user details and routing are code; lookups have no path to `payment` |
+| 6. Code checks on model claims | `agent/checkout.py`, pay guard | Totals must appear on the page; cart must match the brief; the user approves the exact total |
 
 Worst case if a model is fully fooled: the runner adds a wrong item or the classifier misreads a reply. Layer 6 blocks a cart that differs from the brief, and the user still sees and approves the exact total.
 - No real shops, no real payments.

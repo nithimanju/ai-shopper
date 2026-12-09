@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import contextlib
+import json
 import logging
 import os
 import re
-from collections.abc import Iterable, Iterator, Mapping, MutableMapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, MutableMapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -130,16 +131,56 @@ def shutdown_phoenix() -> None:
         _phoenix.clear()
 
 
+Recorder = Callable[..., None]
+
+
+def _noop(**_: Any) -> None:
+    return None
+
+
+def _otel_attributes(kind: str | None, values: Mapping[str, Any]) -> dict[str, Any]:
+    out: dict[str, Any] = {"openinference.span.kind": kind} if kind else {}
+    for key, value in values.items():
+        if value is None:
+            continue
+        key = key.replace("__", ".")  # input__value → input.value (keyword-friendly)
+        out[key] = value if isinstance(value, (str, int, float, bool)) else json.dumps(value, default=str,
+                                                                                         ensure_ascii=False)
+    return out
+
+
 @contextlib.contextmanager
-def session(settings: TracingSettings, thread_id: str) -> Iterator[None]:
-    """Group all spans of one run under its thread id (Phoenix "sessions")."""
+def span(name: str, kind: str | None = "CHAIN", **attributes: Any) -> Iterator[Recorder]:
+    """A named Phoenix span under the current one (no-op when Phoenix is off). Yields `record(**attributes)`.
+
+    Exceptions don't mark it failed: LangGraph's interrupt is raised through it on purpose.
+    """
+    if "provider" not in _phoenix:
+        yield _noop
+        return
+    from openinference.instrumentation.langchain import get_current_span
+    from opentelemetry import trace
+
+    # LangChain node spans are not the OTel "current" span while a node runs; parent to the active node explicitly.
+    node = get_current_span()
+    parent = trace.set_span_in_context(node) if node is not None else None
+    tracer = trace.get_tracer("ai-shopper", tracer_provider=_phoenix["provider"])
+    with tracer.start_as_current_span(name, context=parent, attributes=_otel_attributes(kind, attributes),
+                                      record_exception=False, set_status_on_exception=False) as current:
+        yield lambda **values: current.set_attributes(_otel_attributes(None, values))
+
+
+@contextlib.contextmanager
+def session(settings: TracingSettings, thread_id: str, message: str = "") -> Iterator[Recorder]:
+    """One root span for the whole run, so resumes after OTP/approval stay in the same trace; grouped by thread id."""
     if settings.enabled and settings.backend == "phoenix":
         from openinference.instrumentation import using_session
 
-        with using_session(thread_id):
-            yield
+        setup_phoenix(settings)
+        with using_session(thread_id), span(RUN_NAME, "AGENT", input__value=message) as record:
+            yield record
     else:
-        yield
+        yield _noop
 
 
 # ---------------------------------------------------------------------------
@@ -156,7 +197,8 @@ def run_config(
     metadata: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     config: dict[str, Any] = {
-        "run_name": RUN_NAME,
+        # Phoenix: the run's root span comes from session(); each invoke/resume is a "graph" child under it.
+        "run_name": "graph" if settings.enabled and settings.backend == "phoenix" else RUN_NAME,
         "tags": ["ai-shopper", *tags],
         "metadata": {"run_id": run_id, "thread_id": thread_id, **(metadata or {})},
     }

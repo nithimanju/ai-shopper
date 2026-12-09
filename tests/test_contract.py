@@ -175,7 +175,7 @@ def test_run_round_trips_and_state_has_no_pydantic_objects():
                                  plan_update(items=[{"name": "milk", "qty": 2, "uom": "L"}]))
     run = run.model_copy(update={"asks_for_total": {93: 1}})
     dumped = run.model_dump()
-    state = {"message": MESSAGE, "run": dumped, "reply": None, "said": [], "decision_trail": []}
+    state = {"message": MESSAGE, "run": dumped, "actions": [], "memory": [], "decision_trail": []}
     assert _only_builtins(state)
     assert s.RunRequest.model_validate(dumped) == run
     assert s.RunRequest.model_validate(json.loads(run.model_dump_json())) == run   # JSON turns int keys into str
@@ -187,6 +187,6 @@ def test_run_round_trips_and_state_has_no_pydantic_objects():
 
 def test_json_schema_export():
     schema = c.json_schema()
-    assert set(schema["models"]) == {"PlanUpdate", "RunRequest", "RunnerReport", "SummaryFacts", "PayOutcome", "RunResult"}
+    assert set(schema["models"]) == {"PlanUpdate", "RunRequest", "RunnerReport", "ActionRecord", "MemoryItem"}
     plan_update_schema = schema["models"]["PlanUpdate"]
     assert plan_update_schema["required"][:2] == ["reasoning", "intent"]

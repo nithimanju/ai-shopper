@@ -34,26 +34,25 @@ def plan(intent, items=None, questions=None):
                        "questions": questions or [], "decision_on_total": None})
 
 
-def test_buy_runs_planner_then_ends_and_replies():
+def test_buy_that_gets_blocked_replies_once_and_pays_nothing():
     chat = RecordingChat()
     models = llm.fake_models([plan("buy", items=[{"name": "onion", "qty": 2, "uom": "kg"}])],
-                             navigator=[call("report_at_summary")])
+                             navigator=[call("report", kind="blocked", message="The site is down.")])
     state = main.run_with("get me 2 kg onions", chat, SHOP, config=Config(), models=models, browser=store())
     run = RunRequest.model_validate(state["run"])
-    assert run.plan.intent == "buy" and run.payment_status == "ready"
+    assert run.plan.intent == "buy" and run.payment_status == "ready" and run.status == "blocked"
     assert state["decision_trail"][0]["node"] == "planner"
-    assert chat.said == ["Understood: you want me to buy 2 kg onion. I can't finish that yet, "
-                         "so nothing was ordered or paid."]
+    assert chat.said == ["I couldn't finish: The site is down. Nothing was ordered or paid."]
 
 
 def test_lookup_reply_and_thread_id_is_stable():
     first = main.run_with("price of salt?", RecordingChat(), SHOP, config=Config(),
                           models=llm.fake_models([plan("lookup", items=[{"name": "salt", "qty": 1}])],
-                                                 navigator=[call("report_answer", answer="₹28")]),
+                                                 navigator=[call("report", kind="answered", message="₹28")]),
                           browser=store())
     second = main.run_with("price of  salt?", RecordingChat(), SHOP, config=Config(),
                            models=llm.fake_models([plan("lookup", items=[{"name": "salt", "qty": 1}])],
-                                                  navigator=[call("report_answer", answer="₹28")]),
+                                                  navigator=[call("report", kind="answered", message="₹28")]),
                            browser=store())
     a, b = (RunRequest.model_validate(s["run"]).request for s in (first, second))
     assert a.thread_id == b.thread_id and a.run_id != b.run_id

@@ -1,6 +1,6 @@
-"""The run graph — see docs/ARCHITECTURE §4. Built so far:
+"""The run graph — see docs/ARCHITECTURE §4:
 
-START → planner → runner ⇄ tool_exec → (sign_in → enter_otp ⇄) → runner … → END
+START → planner → runner ⇄ tool_exec ⇄ human → … → finish → END
 """
 
 from __future__ import annotations
@@ -9,19 +9,13 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 
 from agent.context import RunContext
+from agent.nodes.finish import finish
+from agent.nodes.human import human
 from agent.nodes.planner import planner
 from agent.nodes.runner import runner
-from agent.nodes.sign_in import enter_otp, sign_in
 from agent.nodes.tool_exec import tool_exec
-from agent.routing import (
-    route_after_enter_otp,
-    route_after_sign_in,
-    route_after_tool_exec,
-)
+from agent.routing import route_after_human, route_after_tool_exec
 from agent.state import RunState
-
-# The payment node (#11) isn't built yet; a signed-out-while-paying run ends there for now.
-_AFTER_SIGN_IN = {"enter_otp": "enter_otp", "runner": "runner", "payment": END, END: END}
 
 
 def build_graph(checkpointer=None):
@@ -29,12 +23,12 @@ def build_graph(checkpointer=None):
     graph.add_node("planner", planner)
     graph.add_node("runner", runner)
     graph.add_node("tool_exec", tool_exec)
-    graph.add_node("sign_in", sign_in)
-    graph.add_node("enter_otp", enter_otp)
+    graph.add_node("human", human)
+    graph.add_node("finish", finish)
     graph.add_edge(START, "planner")
     graph.add_edge("planner", "runner")
     graph.add_edge("runner", "tool_exec")
-    graph.add_conditional_edges("tool_exec", route_after_tool_exec, {"runner": "runner", "sign_in": "sign_in", END: END})
-    graph.add_conditional_edges("sign_in", route_after_sign_in, _AFTER_SIGN_IN)
-    graph.add_conditional_edges("enter_otp", route_after_enter_otp, _AFTER_SIGN_IN)
+    graph.add_conditional_edges("tool_exec", route_after_tool_exec, ["runner", "human", "finish"])
+    graph.add_conditional_edges("human", route_after_human, ["runner", "finish"])
+    graph.add_edge("finish", END)
     return graph.compile(checkpointer=checkpointer if checkpointer is not None else InMemorySaver())

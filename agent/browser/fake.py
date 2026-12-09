@@ -33,6 +33,11 @@ class FakeBrowser:
     signed_in: bool = False
     otp_error: str = ""
     page: str = "home"
+    payment_allowed: bool = False
+    pays: int = 0
+    pay_fail_once: bool = False
+    orders: list[int] = field(default_factory=list)  # totals of placed orders
+    pay_error: str = ""
     query: str = ""
     typed: str = ""
     cart: dict[str, int] = field(default_factory=dict)
@@ -88,8 +93,16 @@ class FakeBrowser:
             errors = [self.otp_error] if self.otp_error else []
             return Observation(url=self._url(), title="Enter OTP", text="We sent a 6-digit code.",
                                elements=elements, errors=errors)
-        subtotal, delivery, total = self._totals()
-        text = "\n".join([*(f"{n} × {q}: ₹{line}" for _, n, q, line in self._lines()),
+        if self.page == "payment":
+            return Observation(url=f"{self.base_url}/payment/o{len(self.orders)}", title="Payment",
+                               text=f"Scan to pay ₹{self.orders[-1]}\nOrder o{len(self.orders)}: awaiting_payment",
+                               elements=elements)
+        if self.page == "pay_error":
+            add("link", "Back", on_click=self._checkout)
+            return Observation(url=f"{self.base_url}/pay", title="Store", text=self.pay_error, elements=elements,
+                               errors=[self.pay_error])
+        _, delivery, total = self._totals()
+        text ="\n".join([*(f"{n} × {q}: ₹{line}" for _, n, q, line in self._lines()),
                           f"Delivery: ₹{delivery}", f"Total ₹{total}"])
         add("button", f"Pay ₹{total} with UPI", on_click=self._pay)
         return Observation(url=self._url(), title="Payment summary", text=text, elements=elements)
@@ -126,7 +139,7 @@ class FakeBrowser:
 
     def _url(self) -> str:
         suffix = {"home": "/", "results": f"/?q={self.query}", "cart": "/cart", "login": "/login",
-                  "verify": "/verify", "checkout": "/checkout"}[self.page]
+                  "verify": "/verify", "checkout": "/checkout", "pay_error": "/pay"}[self.page]
         return self.base_url + suffix
 
     def _go(self, page: str) -> None:
@@ -171,4 +184,22 @@ class FakeBrowser:
             self.otp_error = "Wrong or expired OTP."
 
     def _pay(self) -> None:
-        raise BrowserActionError("Payment is not allowed in this step.")
+        if not self.payment_allowed:
+            raise BrowserActionError("Payment is not allowed in this step.")
+        self.pays += 1
+        if self.pay_fail_once and self.pays == 1:
+            self.pay_error, self.page = "Payment gateway error. Please try again.", "pay_error"
+            return
+        self.orders.append(self._totals()[2])
+        self.cart, self.page = {}, "payment"
+
+    def allow_payment(self, allowed: bool) -> None:
+        self.payment_allowed = allowed
+
+    def pay_requests(self) -> int:
+        return self.pays
+
+    def capture_qr(self) -> bytes:
+        if self.page != "payment":
+            raise BrowserActionError("No payment QR on this page.")
+        return b"\x89PNG fake qr"

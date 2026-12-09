@@ -14,9 +14,10 @@ from typing import Any
 from urllib.parse import urlparse
 
 from agent.schemas import (
+    ActionRecord,
     ItemChange,
     Limits,
-    PayOutcome,
+    MemoryItem,
     Plan,
     PlanDiff,
     PlanHistoryEntry,
@@ -25,9 +26,7 @@ from agent.schemas import (
     RequestInfo,
     RunnerReport,
     RunRequest,
-    RunResult,
     Store,
-    SummaryFacts,
     User,
 )
 from agent.settings import Config, load_settings
@@ -138,7 +137,7 @@ def payment_allowed(run: RunRequest) -> bool:
     )
 
 
-EXPORTED = (PlanUpdate, RunRequest, RunnerReport, SummaryFacts, PayOutcome, RunResult)
+EXPORTED = (PlanUpdate, RunRequest, RunnerReport, ActionRecord, MemoryItem)
 
 
 def json_schema() -> dict[str, Any]:

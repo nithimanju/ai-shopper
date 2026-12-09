@@ -11,7 +11,7 @@ One file per LLM call. Loaded by `load_prompt(name)` in `agent/llm/llm.py` into 
 - Each prompt is organised by role: `# Role`, `# Task`, `# Decision rules`, `# Output format`, `# Examples`.
 - The output schema is enforced by `with_structured_output(...)`, and the prompt also shows the exact output object (field order, types, `null`/`[]` for empty) with full JSON examples, so both providers produce the same shape.
 - Every classification output has a `reasoning` field, written first, quoting the words that decided it. It is logged and stored in the run's decision trail; code never branches on it.
-- Before a user message or page text is inserted, code strips or escapes our delimiter tags (`<user_message>`, `<user_reply>`, `<page>` and their closing forms) and caps the length, so input cannot close the tag early.
+- Before a user message or page text is inserted, code strips or escapes our delimiter tags (`<user_message>`, `<user_reply>`, `<plan>`, `<page>`, `<playbook>` and their closing forms) and caps the length, so input cannot close the tag early.
 
 ## Rules
 
@@ -24,5 +24,6 @@ One file per LLM call. Loaded by `load_prompt(name)` in `agent/llm/llm.py` into 
 | `CLAUDE.md` | instructions for AI sessions editing prompts (not sent to models) | — |
 | `_master.md` | master prompt: common context and rules, inserted at `{master_prompt}` | — |
 | `planner.md` | `planner` node | `PlanUpdate` (`decision_on_total` always null) |
-| `reply.md` (to write in #9) | `classify_reply` node | `PlanUpdate` — same format, given the reply + current plan + total |
+| `reply.md` | approval reply classifier (`human` node, after `request_approval`) | `PlanUpdate` — same format, given the reply + current plan + total |
 | `runner.md` | `runner` node (browser worker) | one tool call per turn (bound tools) |
+| `steps.md` | site playbook (not a call): sections picked per page by `agent/playbook.py`, sent in `<playbook>` | — |

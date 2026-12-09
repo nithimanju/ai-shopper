@@ -3,7 +3,7 @@
 import anthropic
 import httpx2
 import pytest
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from pydantic import BaseModel
 
 from agent.llm import llm
@@ -79,7 +79,7 @@ def test_structured_payload_has_schema_effort_and_no_temperature_or_forced_tool(
 
     model = claude["reasoning"]
     bound = model.bind(output_config={"format": {"type": "json_schema", "schema": transform_schema(PlanUpdate)}})
-    payload = model._get_request_payload(llm.add_cache_markers(MESSAGES, rolling=False), **bound.kwargs)
+    payload = model._get_request_payload(llm.add_cache_markers(MESSAGES), **bound.kwargs)
     assert payload["model"] == "claude-haiku-5-5"
     assert payload["output_config"]["effort"] == "low"
     assert payload["output_config"]["format"]["type"] == "json_schema"
@@ -118,19 +118,14 @@ def _markers(payload):
 
 def test_cache_markers_reach_the_claude_request(claude):
     model = claude["navigator"]
-    convo = [SystemMessage("system rules"), HumanMessage("<plan>{}</plan>"),
-             AIMessage(content="", tool_calls=[{"name": "click", "args": {"element_id": 1}, "id": "t1"}]),
-             ToolMessage(content="observation", tool_call_id="t1")]
-    single = model._get_request_payload(llm.add_cache_markers(convo[:2], rolling=False))
-    assert len(_markers(single)) == 1 and single["system"][-1]["cache_control"] == {"type": "ephemeral"}
-    rolling = model._get_request_payload(llm.add_cache_markers(convo, rolling=True))
-    assert len(_markers(rolling)) == 2
-    assert rolling["messages"][-1]["content"][-1]["cache_control"] == {"type": "ephemeral"}
+    brief = [SystemMessage("system rules"), HumanMessage("<plan>{}</plan>")]
+    payload = model._get_request_payload(llm.add_cache_markers(brief))
+    assert len(_markers(payload)) == 1 and payload["system"][-1]["cache_control"] == {"type": "ephemeral"}
 
 
 def test_markers_do_not_mutate_input():
     msgs = [SystemMessage("s"), HumanMessage("u")]
-    llm.add_cache_markers(msgs, rolling=True)
+    llm.add_cache_markers(msgs)
     assert msgs[0].content == "s" and msgs[1].content == "u"
 
 
@@ -212,7 +207,7 @@ def test_navigator_returns_tool_call_message():
     message = models.navigator(tools=[]).invoke(MESSAGES)
     assert message.tool_calls[0]["args"]["element_id"] == 4
     sent = models.chat_model("anthropic", "navigator").calls[0]
-    assert "cache_control" in str(sent[-1].content)  # rolling breakpoint on the newest message
+    assert "cache_control" in str(sent[0].content) and "cache_control" not in str(sent[-1].content)
 
 
 def test_cache_writes_counted_when_split_by_lifetime():

@@ -326,73 +326,6 @@
           "title": "Limits",
           "type": "object"
         },
-        "Order": {
-          "additionalProperties": false,
-          "properties": {
-            "id": {
-              "title": "Id",
-              "type": "string"
-            },
-            "total_inr": {
-              "description": "Whole rupees; no symbol, no decimals.",
-              "minimum": 0,
-              "title": "Total Inr",
-              "type": "integer"
-            },
-            "status": {
-              "title": "Status",
-              "type": "string"
-            }
-          },
-          "required": [
-            "id",
-            "total_inr",
-            "status"
-          ],
-          "title": "Order",
-          "type": "object"
-        },
-        "PayOutcome": {
-          "additionalProperties": false,
-          "properties": {
-            "reasoning": {
-              "title": "Reasoning",
-              "type": "string"
-            },
-            "kind": {
-              "enum": [
-                "qr_shown",
-                "total_changed",
-                "gateway_error",
-                "otp_required",
-                "signed_out",
-                "unknown"
-              ],
-              "title": "Kind",
-              "type": "string"
-            },
-            "new_total_inr": {
-              "anyOf": [
-                {
-                  "description": "Whole rupees; no symbol, no decimals.",
-                  "minimum": 0,
-                  "type": "integer"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "default": null,
-              "title": "New Total Inr"
-            }
-          },
-          "required": [
-            "reasoning",
-            "kind"
-          ],
-          "title": "PayOutcome",
-          "type": "object"
-        },
         "Payment": {
           "additionalProperties": false,
           "properties": {
@@ -402,17 +335,6 @@
               },
               "title": "Attempts",
               "type": "array"
-            },
-            "order": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/Order"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "default": null
             },
             "qr_sent": {
               "default": false,
@@ -436,17 +358,6 @@
               "minimum": 0,
               "title": "Amount",
               "type": "integer"
-            },
-            "outcome": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/PayOutcome"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "default": null
             }
           },
           "required": [
@@ -852,6 +763,7 @@
     },
     "RunnerReport": {
       "additionalProperties": false,
+      "description": "How the run ended (runner report tools, or code in human/tool_exec).",
       "properties": {
         "reasoning": {
           "title": "Reasoning",
@@ -859,11 +771,13 @@
         },
         "kind": {
           "enum": [
-            "at_summary",
             "answered",
             "unavailable",
-            "needs_signin",
-            "blocked"
+            "blocked",
+            "done",
+            "declined",
+            "no_answer",
+            "over_budget"
           ],
           "title": "Kind",
           "type": "string"
@@ -903,552 +817,63 @@
       "title": "RunnerReport",
       "type": "object"
     },
-    "SummaryFacts": {
-      "$defs": {
-        "SummaryLine": {
-          "additionalProperties": false,
-          "properties": {
-            "name": {
-              "title": "Name",
-              "type": "string"
-            },
-            "qty": {
-              "exclusiveMinimum": 0,
-              "title": "Qty",
-              "type": "number"
-            },
-            "line_total_inr": {
-              "description": "Whole rupees; no symbol, no decimals.",
-              "minimum": 0,
-              "title": "Line Total Inr",
-              "type": "integer"
-            }
-          },
-          "required": [
-            "name",
-            "qty",
-            "line_total_inr"
-          ],
-          "title": "SummaryLine",
-          "type": "object"
-        }
-      },
+    "ActionRecord": {
       "additionalProperties": false,
+      "description": "One runner step: what was done to which element, and what code saw change.",
       "properties": {
-        "lines": {
-          "items": {
-            "$ref": "#/$defs/SummaryLine"
-          },
-          "title": "Lines",
-          "type": "array"
-        },
-        "delivery_inr": {
-          "description": "Whole rupees; no symbol, no decimals.",
-          "minimum": 0,
-          "title": "Delivery Inr",
+        "n": {
+          "title": "N",
           "type": "integer"
         },
-        "total_inr": {
-          "description": "Whole rupees; no symbol, no decimals.",
-          "minimum": 0,
-          "title": "Total Inr",
-          "type": "integer"
+        "tool": {
+          "title": "Tool",
+          "type": "string"
         },
-        "pay_button_text": {
-          "title": "Pay Button Text",
+        "target": {
+          "default": "",
+          "title": "Target",
+          "type": "string"
+        },
+        "at": {
+          "default": "",
+          "title": "At",
+          "type": "string"
+        },
+        "result": {
+          "title": "Result",
           "type": "string"
         }
       },
       "required": [
-        "lines",
-        "delivery_inr",
-        "total_inr",
-        "pay_button_text"
+        "n",
+        "tool",
+        "result"
       ],
-      "title": "SummaryFacts",
+      "title": "ActionRecord",
       "type": "object"
     },
-    "PayOutcome": {
+    "MemoryItem": {
       "additionalProperties": false,
+      "description": "What the user told us (never the OTP itself).",
       "properties": {
-        "reasoning": {
-          "title": "Reasoning",
-          "type": "string"
-        },
         "kind": {
           "enum": [
-            "qr_shown",
-            "total_changed",
-            "gateway_error",
-            "otp_required",
-            "signed_out",
-            "unknown"
+            "otp",
+            "approval"
           ],
           "title": "Kind",
           "type": "string"
         },
-        "new_total_inr": {
-          "anyOf": [
-            {
-              "description": "Whole rupees; no symbol, no decimals.",
-              "minimum": 0,
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "New Total Inr"
+        "text": {
+          "title": "Text",
+          "type": "string"
         }
       },
       "required": [
-        "reasoning",
-        "kind"
+        "kind",
+        "text"
       ],
-      "title": "PayOutcome",
-      "type": "object"
-    },
-    "RunResult": {
-      "$defs": {
-        "Item": {
-          "additionalProperties": false,
-          "properties": {
-            "name": {
-              "description": "As a shopper would search for it: lowercase, singular, English.",
-              "minLength": 1,
-              "title": "Name",
-              "type": "string"
-            },
-            "qty": {
-              "description": "Number of units of `uom`, as the user said it.",
-              "exclusiveMinimum": 0,
-              "title": "Qty",
-              "type": "number"
-            },
-            "uom": {
-              "anyOf": [
-                {
-                  "enum": [
-                    "pc",
-                    "pack",
-                    "g",
-                    "kg",
-                    "ml",
-                    "L"
-                  ],
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "default": null,
-              "title": "Uom"
-            },
-            "per_item_budget_inr": {
-              "anyOf": [
-                {
-                  "description": "Whole rupees; no symbol, no decimals.",
-                  "minimum": 0,
-                  "type": "integer"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "default": null,
-              "title": "Per Item Budget Inr"
-            }
-          },
-          "required": [
-            "name",
-            "qty"
-          ],
-          "title": "Item",
-          "type": "object"
-        },
-        "ItemChange": {
-          "additionalProperties": false,
-          "properties": {
-            "name": {
-              "title": "Name",
-              "type": "string"
-            },
-            "before": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/Item"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "after": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/Item"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            }
-          },
-          "required": [
-            "name",
-            "before",
-            "after"
-          ],
-          "title": "ItemChange",
-          "type": "object"
-        },
-        "Order": {
-          "additionalProperties": false,
-          "properties": {
-            "id": {
-              "title": "Id",
-              "type": "string"
-            },
-            "total_inr": {
-              "description": "Whole rupees; no symbol, no decimals.",
-              "minimum": 0,
-              "title": "Total Inr",
-              "type": "integer"
-            },
-            "status": {
-              "title": "Status",
-              "type": "string"
-            }
-          },
-          "required": [
-            "id",
-            "total_inr",
-            "status"
-          ],
-          "title": "Order",
-          "type": "object"
-        },
-        "PayOutcome": {
-          "additionalProperties": false,
-          "properties": {
-            "reasoning": {
-              "title": "Reasoning",
-              "type": "string"
-            },
-            "kind": {
-              "enum": [
-                "qr_shown",
-                "total_changed",
-                "gateway_error",
-                "otp_required",
-                "signed_out",
-                "unknown"
-              ],
-              "title": "Kind",
-              "type": "string"
-            },
-            "new_total_inr": {
-              "anyOf": [
-                {
-                  "description": "Whole rupees; no symbol, no decimals.",
-                  "minimum": 0,
-                  "type": "integer"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "default": null,
-              "title": "New Total Inr"
-            }
-          },
-          "required": [
-            "reasoning",
-            "kind"
-          ],
-          "title": "PayOutcome",
-          "type": "object"
-        },
-        "PaymentAttempt": {
-          "additionalProperties": false,
-          "properties": {
-            "n": {
-              "minimum": 1,
-              "title": "N",
-              "type": "integer"
-            },
-            "amount": {
-              "description": "Whole rupees; no symbol, no decimals.",
-              "minimum": 0,
-              "title": "Amount",
-              "type": "integer"
-            },
-            "outcome": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/PayOutcome"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "default": null
-            }
-          },
-          "required": [
-            "n",
-            "amount"
-          ],
-          "title": "PaymentAttempt",
-          "type": "object"
-        },
-        "PlanDiff": {
-          "additionalProperties": false,
-          "properties": {
-            "intent": {
-              "anyOf": [
-                {
-                  "maxItems": 2,
-                  "minItems": 2,
-                  "prefixItems": [
-                    {
-                      "enum": [
-                        "buy",
-                        "lookup",
-                        "question"
-                      ],
-                      "type": "string"
-                    },
-                    {
-                      "enum": [
-                        "buy",
-                        "lookup",
-                        "question"
-                      ],
-                      "type": "string"
-                    }
-                  ],
-                  "type": "array"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "default": null,
-              "title": "Intent"
-            },
-            "items_added": {
-              "items": {
-                "$ref": "#/$defs/Item"
-              },
-              "title": "Items Added",
-              "type": "array"
-            },
-            "items_removed": {
-              "items": {
-                "$ref": "#/$defs/Item"
-              },
-              "title": "Items Removed",
-              "type": "array"
-            },
-            "items_changed": {
-              "items": {
-                "$ref": "#/$defs/ItemChange"
-              },
-              "title": "Items Changed",
-              "type": "array"
-            },
-            "max_budget_inr": {
-              "anyOf": [
-                {
-                  "maxItems": 2,
-                  "minItems": 2,
-                  "prefixItems": [
-                    {
-                      "anyOf": [
-                        {
-                          "description": "Whole rupees; no symbol, no decimals.",
-                          "minimum": 0,
-                          "type": "integer"
-                        },
-                        {
-                          "type": "null"
-                        }
-                      ]
-                    },
-                    {
-                      "anyOf": [
-                        {
-                          "description": "Whole rupees; no symbol, no decimals.",
-                          "minimum": 0,
-                          "type": "integer"
-                        },
-                        {
-                          "type": "null"
-                        }
-                      ]
-                    }
-                  ],
-                  "type": "array"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "default": null,
-              "title": "Max Budget Inr"
-            },
-            "questions_added": {
-              "items": {
-                "type": "string"
-              },
-              "title": "Questions Added",
-              "type": "array"
-            }
-          },
-          "title": "PlanDiff",
-          "type": "object"
-        },
-        "PlanHistoryEntry": {
-          "additionalProperties": false,
-          "properties": {
-            "source": {
-              "enum": [
-                "planner",
-                "reply"
-              ],
-              "title": "Source",
-              "type": "string"
-            },
-            "diff": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/PlanDiff"
-                },
-                {
-                  "const": "initial",
-                  "type": "string"
-                }
-              ],
-              "title": "Diff"
-            },
-            "reasoning": {
-              "title": "Reasoning",
-              "type": "string"
-            },
-            "decision_on_total": {
-              "anyOf": [
-                {
-                  "enum": [
-                    "approve",
-                    "decline",
-                    "undecided"
-                  ],
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "default": null,
-              "title": "Decision On Total"
-            }
-          },
-          "required": [
-            "source",
-            "diff",
-            "reasoning"
-          ],
-          "title": "PlanHistoryEntry",
-          "type": "object"
-        }
-      },
-      "additionalProperties": false,
-      "properties": {
-        "run_id": {
-          "title": "Run Id",
-          "type": "string"
-        },
-        "status": {
-          "enum": [
-            "paid",
-            "answered",
-            "declined",
-            "no_answer",
-            "over_budget",
-            "unavailable",
-            "blocked",
-            "failed"
-          ],
-          "title": "Status",
-          "type": "string"
-        },
-        "answer": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Answer"
-        },
-        "order": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Order"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "approvals": {
-          "items": {
-            "additionalProperties": true,
-            "type": "object"
-          },
-          "title": "Approvals",
-          "type": "array"
-        },
-        "otps_requested": {
-          "default": 0,
-          "title": "Otps Requested",
-          "type": "integer"
-        },
-        "pay_attempts": {
-          "items": {
-            "$ref": "#/$defs/PaymentAttempt"
-          },
-          "title": "Pay Attempts",
-          "type": "array"
-        },
-        "plan_history": {
-          "items": {
-            "$ref": "#/$defs/PlanHistoryEntry"
-          },
-          "title": "Plan History",
-          "type": "array"
-        },
-        "decision_trail": {
-          "items": {
-            "additionalProperties": true,
-            "type": "object"
-          },
-          "title": "Decision Trail",
-          "type": "array"
-        }
-      },
-      "required": [
-        "run_id",
-        "status"
-      ],
-      "title": "RunResult",
+      "title": "MemoryItem",
       "type": "object"
     }
   }
