@@ -13,13 +13,13 @@ from typing import Any
 from langgraph.runtime import Runtime
 from langgraph.types import interrupt
 
-from agent.checkout import breakdown, read_summary, summary_text
-from agent.context import RunContext
-from agent.contract import apply_plan_update, plan_changes
+from agent.domain.checkout import breakdown, read_summary, summary_text
+from agent.domain.contract import apply_plan_update, plan_changes
+from agent.graph.context import RunContext
+from agent.graph.state import RunState
 from agent.llm import load_prompt
 from agent.nodes.tool_exec import finish_with, record
 from agent.schemas import Approval, Checkout, MemoryItem, Plan, PlanUpdate, RunRequest
-from agent.state import RunState
 from agent.utils import tracing
 from agent.utils.untrusted import wrap_safe
 

@@ -18,7 +18,7 @@ from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.prompts import ChatPromptTemplate
 from pydantic import BaseModel, ValidationError
 
-from agent.settings import Config, Provider, Role, get_settings, load_settings
+from agent.settings import Config, Provider, Role, load_settings
 
 log = logging.getLogger(__name__)
 
@@ -298,15 +298,6 @@ class Models:
     def navigator(self, tools: Sequence[Any]) -> _Chain:
         """`.invoke(messages, config) -> AIMessage` with at most one tool call. Pass tools in a fixed order."""
         return _Chain(self, "navigator", _tools_builder(tools))
-
-
-def make_models(run_id: str | None = None, env: Mapping[str, str] | None = None) -> Models:
-    """`env=None`: settings from the environment + `.env`; a mapping: only that mapping."""
-    try:
-        config = get_settings() if env is None else load_settings(env)
-    except ValidationError as error:
-        raise LLMConfigError(str(error)) from error
-    return Models(config, run_id=run_id)
 
 
 # ---------------------------------------------------------------------------

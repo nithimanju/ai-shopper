@@ -26,4 +26,4 @@ One file per LLM call. Loaded by `load_prompt(name)` in `agent/llm/llm.py` into 
 | `planner.md` | `planner` node | `PlanUpdate` (`decision_on_total` always null) |
 | `reply.md` | approval reply classifier (`human` node, after `request_approval`) | `PlanUpdate` — same format, given the reply + current plan + total |
 | `runner.md` | `runner` node (browser worker) | one tool call per turn (bound tools) |
-| `steps.md` | site playbook (not a call): sections picked per page by `agent/playbook.py`, sent in `<playbook>` | — |
+| `steps.md` | site playbook (not a call): sections picked per page by `agent/runner/playbook.py`, sent in `<playbook>` | — |

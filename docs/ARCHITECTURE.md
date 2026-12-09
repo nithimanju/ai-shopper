@@ -65,7 +65,8 @@ One runner loop does the browsing, sign-in, approval request and payment click; 
 ```mermaid
 flowchart TB
     START((START)) --> planner
-    planner --> runner
+    planner -- "something to buy or look up" --> runner
+    planner -- "nothing to shop for" --> finish
     runner -- one tool call --> tool_exec
     tool_exec -- "one ActionRecord (what was done, what changed)" --> runner
     tool_exec -- "request(otp | approval)" --> human
@@ -77,9 +78,11 @@ flowchart TB
 
 **Happy path (buy 1 L milk):** `planner → runner ⇄ tool_exec` (search, add, cart, checkout, `fill {phone}`, Send OTP) `→ human (otp) → runner ⇄ tool_exec` (`fill {otp}`, Verify) `→ human (approval: ₹93) → runner ⇄ tool_exec` (Pay: the guard lets exactly this summary through) `→ report(done)` (code sends the QR) `→ finish`. One graph thread, one browser context.
 
-**Lookup:** `planner → runner ⇄ tool_exec → finish`. Lookups have no `request` tool and their `report` cannot be `done`; the pay guard never opens without an approval.
+**Lookup:** `planner → runner ⇄ tool_exec → finish`. Lookups have no `request` tool and their `report` cannot be `done`; the pay guard never opens without an approval. The runner reports pack prices and pack counts only; `finish` adds any multi-pack total in code ("3 × ₹40 = ₹120").
 
-**Built:** `agent/graph/graph.py`, routing in `agent/routing.py`, driver in `agent/main.py` (interrupt kinds `otp` and `approval`; it says `state["final"]` from `finish`, apologises on any error and flushes traces in `finally`).
+**Nothing to shop for** (no items, no questions, e.g. a greeting): `planner → finish` with a code-written "what I can help with" reply; no browser, no runner call.
+
+**Built:** `agent/graph/graph.py`, routing in `agent/graph/routing.py`, driver in `agent/main.py` (interrupt kinds `otp` and `approval`; it says `state["final"]` from `finish`, apologises on any error and flushes traces in `finally`).
 
 ### 4.1 Node table
 
@@ -93,7 +96,7 @@ All nodes read and update one object, `RunRequest` (§5.2), stored in `RunState[
 | `human` | ✅ `reply.md` → `PlanUpdate` (approval only; skipped for `None`) | `request(otp)`: OTP limit, **interrupt `otp`**. `request(approval)`: reads the summary in code, budget check before asking, dedupe by fingerprint, **interrupt `approval`**, applies §8.3 | `say` breakdown once per total |
 | `finish` | — | builds the one closing message from `RunRequest` + report | final `say` (driver) |
 
-### 4.2 Routing functions (`agent/routing.py`, pure Python)
+### 4.2 Routing functions (`agent/graph/routing.py`, pure Python)
 
 | Function | Rule |
 |---|---|
@@ -179,7 +182,7 @@ RunnerReport  { reasoning, kind: answered|unavailable|blocked|done|declined|no_a
 decision_trail[] { node, decision, reasoning, provider }   e.g. {"node": "classify_reply", "decision": "approve", "reasoning": "\"go ahead\" agrees to pay ₹93."}
 ```
 
-The payment summary is read by code (`agent/checkout.py`), never by a model, so there is no model output that describes the page.
+The payment summary is read by code (`agent/domain/checkout.py`), never by a model, so there is no model output that describes the page.
 
 ### 5.5 How the run knows it may pay
 
@@ -192,7 +195,7 @@ The payment summary is read by code (`agent/checkout.py`), never by a model, so 
 
 ## 6. State and runtime context
 
-### 6.1 Graph state (`agent/state.py`) — serialisable dicts only
+### 6.1 Graph state (`agent/graph/state.py`) — serialisable dicts only
 
 ```python
 class RunState(TypedDict, total=False):
@@ -209,7 +212,7 @@ class RunState(TypedDict, total=False):
 
 Everything about the order lives in `run`; `actions` and `memory` are what the next step brief is built from. There is no chat history in state: each runner step gets a fresh brief (§9.5). LangGraph's own checkpoint records which node is running, so `RunRequest` stores the **business status** (`status`, `payment_status`), never node names.
 
-### 6.2 Runtime context (`agent/context.py`) — never checkpointed
+### 6.2 Runtime context (`agent/graph/context.py`) — never checkpointed
 
 `RunContext { chat, browser: BrowserPort, models: Models, shop_url, run_id, config: Config, otp_inbox }`, passed with `graph.invoke(..., context=ctx)` and read in nodes via `runtime: Runtime[RunContext]`. Holds the Playwright page, the chat object and LangChain models. OTP values never enter state.
 
@@ -219,7 +222,7 @@ Everything about the order lives in `run`; `actions` and `memory` are what the n
 
 The runner clicks the store's Pay button like any other element. Whether that request reaches the store is decided in `tool_exec`, before every browser action:
 
-1. If the run has an `approval`, code parses the **live** payment summary (`agent/checkout.py`: item lines, delivery and total must add up, else no summary) and computes its fingerprint.
+1. If the run has an `approval`, code parses the **live** payment summary (`agent/domain/checkout.py`: item lines, delivery and total must add up, else no summary) and computes its fingerprint.
 2. The guard opens (`browser.allow_payment(True)`) only if `payment_allowed(run)` holds for that live summary (amount and fingerprint equal the approval) and fewer than `max_pay_attempts` requests went through. It closes again right after the action.
 3. A pay request that passed the guard is recorded as a `PaymentAttempt` (`payment_status = paying`). Errors come back as pages the playbook explains: gateway error → back and Pay again under the same approval; total changed → `request(approval)` for the new total; OTP needed → `request(otp)`.
 4. `report(done)` makes code capture the QR on the scan-to-pay page and call `chat.send_payment_qr(png, approval.amount_inr)` once (`payment.qr_sent`). Without a payment it is refused.
@@ -235,7 +238,7 @@ The runner clicks the store's Pay button like any other element. Whether that re
 ```python
 def run(message, chat, shop_url):
     with BrowserSession(shop_url, headless=env_headless(default=True)) as browser:
-        ctx = RunContext(chat=chat, browser=browser, models=make_models())
+        ctx = RunContext(chat=chat, browser=browser, models=Models(config))
         config = {"configurable": {"thread_id": thread_id_for(message)}, "recursion_limit": 150}
         result = graph.invoke({"message": message}, config, context=ctx)
         while "__interrupt__" in result:
@@ -283,7 +286,7 @@ Code applies the update and routes (`route_after_reply`), checking in this order
 | "Wait, is delivery included?" | `questions: [...]`, `undecided` | 6 |
 | "Go ahead but use my other card" | plan unchanged, `undecided` | 7 (UPI only) |
 
-Implemented in the `human` node (`agent/nodes/human.py`); the classifier prompt is [reply.md](../agent/prompts/reply.md). The summary sent with `request_approval` and the answer to a question are both code-built from the page (`agent/checkout.py`), e.g. "Toned Milk 1 L ×1 ₹68 + delivery ₹25 = ₹93"; the question answer is said once per total. A repeat request for an already-approved fingerprint returns the earlier result without asking; a total is asked at most twice.
+Implemented in the `human` node (`agent/nodes/human.py`); the classifier prompt is [reply.md](../agent/prompts/reply.md). The summary sent with `request_approval` and the answer to a question are both code-built from the page (`agent/domain/checkout.py`), e.g. "Toned Milk 1 L ×1 ₹68 + delivery ₹25 = ₹93"; the question answer is said once per total. A repeat request for an already-approved fingerprint returns the earlier result without asking; a total is asked at most twice.
 
 ---
 
@@ -294,7 +297,7 @@ Implemented in the `human` node (`agent/nodes/human.py`); the classifier prompt 
 The runner never touches Playwright directly. It works through `BrowserPort` (`agent/browser/port.py`): `observe() -> Observation`, `click(element_id)`, `fill(element_id, text)`, `scroll(direction)`, `goto(path)`. Impossible actions (unknown id, off-site path, the blocked payment request) raise `BrowserActionError`, which `tool_exec` turns into an error line in the next observation — never a crash.
 
 - `Observation` / `Element` DTOs live in `agent/schemas/page.py`; `render_observation()` (`agent/browser/render.py`) produces the `[id] role "name" (context)` text, escaped with `wrap_safe` and capped at `SHOPPER_MAX_OBSERVATION_CHARS`.
-- `FakeBrowser` (`agent/browser/fake.py`) is a scripted in-memory store (search → results → cart → checkout/payment summary, a login page when sign-in is required, "No products match", Pay always blocked). It drives the offline runner tests and the live runner test, and stands in for the real browser in `run()` until #5.
+- Tests run the agent on the real FreshCart served locally (`tests/shop_server.py`, one server per test session). The runner model is scripted by `tests/harness.py`: a policy that reads only the step brief, with per-test overrides. The scripted FakeBrowser that stood in before the real session existed was removed (D-37).
 - The Playwright session (#5/#6) implements the same five methods; nothing above the port changes.
 
 ### 9.0.1 Real browser: BrowserSession and PlaywrightBrowser (#5, #6)
@@ -332,15 +335,15 @@ Prompt: [agent/prompts/runner.md](../agent/prompts/runner.md). The plan goes in 
 
 `dom.js` tags visible interactive elements with `data-shopper-id` and returns `url, title, text, elements [{id, role, name, context}], errors`; hidden inputs and typed values are never returned. `tool_exec` observes before and after every action and records what changed (§9.5).
 
-**Playbook** ([agent/prompts/steps.md](../agent/prompts/steps.md), `agent/playbook.py`): sections tagged `path` (URL path or `*`), `has` (text that must be on the page) and `intents`. Code selects the sections matching the live page and the plan's intent (plus `always`) and puts them in the step brief's `<playbook>`. An unmatched page gets the table of contents and `read_playbook`. Page text cannot fake a `<playbook>` block (`wrap_safe` escapes it). Lookups never see sign-in or payment sections. No eval texts and no `/mock` paths in the playbook (tested).
+**Playbook** ([agent/prompts/steps.md](../agent/prompts/steps.md), `agent/runner/playbook.py`): sections tagged `path` (URL path or `*`), `has` (text that must be on the page) and `intents`. Code selects the sections matching the live page and the plan's intent (plus `always`) and puts them in the step brief's `<playbook>`. An unmatched page gets the table of contents and `read_playbook`. Page text cannot fake a `<playbook>` block (`wrap_safe` escapes it). Lookups never see sign-in or payment sections. No eval texts and no `/mock` paths in the playbook (tested).
 
 ### 9.4 Limits
 
-Runner step cap (`max_runner_steps`), loop detector (same action on same URL ×3 → blocked), explicit graph `recursion_limit` (LangGraph's default is effectively unbounded — verified 1,000 steps without error), wall-clock budget < 8 min (grader kills at 10).
+Runner step cap (`max_runner_steps`, 40), loop detector (same action on same target and URL ×3 → blocked), explicit graph `recursion_limit` (LangGraph's default is effectively unbounded — verified 1,000 steps without error), wall clock `SHOPPER_WALL_CLOCK_S` (480 s, checked by `tool_exec` before every step via `RunContext.out_of_time()`; the grader kills at 10 min), one-time codes `SHOPPER_MAX_OTPS` (3: sign-in, payment, sign-in again after session expiry).
 
 ### 9.5 Step brief (D-33)
 
-Each runner step is one fresh prompt, built by `agent/brief.py` from state; nothing accumulates, so the prompt stays the same size however long the run is.
+Each runner step is one fresh prompt, built by `agent/runner/brief.py` from state; nothing accumulates, so the prompt stays the same size however long the run is.
 
 ```text
 SYSTEM  runner.md (role, master rules, tools, examples) — fixed, cached
@@ -399,7 +402,7 @@ No separate node (D-31; D-30 superseded). The playbook's `login` / `verify` sect
 Both providers sit behind `agent/llm/llm.py`; nodes get a per-run `Models` object from `RunContext.models` and never import a provider class.
 
 ```python
-models = make_models(run_id)                       # settings from env, a ProviderBreaker, a JsonlLLMLogger
+models = Models(config, run_id=run_id)             # a ProviderBreaker and a JsonlLLMLogger per run
 plan = models.structured("reasoning", PlanUpdate).invoke(load_prompt("planner").format_messages(...))
 step = models.navigator(tools_for(intent)).invoke(runner_messages)   # AIMessage, ≤ 1 tool call
 ```
@@ -454,7 +457,7 @@ Every run resends the same long system prompts (planner ≈ 2–3K tokens; runne
 | Browse | `runner` | tool calls | navigator |
 | Classify reply | `human` (approval) | `PlanUpdate` (same format as the planner) | reasoning |
 
-The payment summary, the approval text and the question answer are read and built by code (`agent/checkout.py`), not a model.
+The payment summary, the approval text and the question answer are read and built by code (`agent/domain/checkout.py`), not a model.
 
 ### 12.3 Rules for both providers
 
@@ -482,7 +485,7 @@ Why Phoenix for local: LangSmith self-hosting needs an Enterprise license and Ku
 
 | Function | What it does |
 |---|---|
-| `settings_from_config()` / `settings_from_env()` | Picks the backend from `SHOPPER_TRACING`; LangSmith stays off without a key |
+| `settings_from_config()` | Picks the backend from `SHOPPER_TRACING`; LangSmith stays off without a key |
 | `disable_auto_tracing()` | Forces `LANGSMITH_TRACING` / `LANGCHAIN_TRACING_V2` off: LangChain's env-driven tracer would send traces without our redaction |
 | `redact()` | Replaces standalone 6+ digit runs (OTPs, phone numbers) and `otp` / `phone` / `api_key` / `password` / `token` fields with `[redacted]`; prices (≤ 5 digits) and digits inside ids/hashes stay |
 | `setup_phoenix()` | Once per process: OpenTelemetry `TracerProvider` (resource `openinference.project.name`), `BatchSpanProcessor` → `RedactingSpanExporter` → OTLP/HTTP, then `LangChainInstrumentor().instrument()` |
@@ -548,6 +551,7 @@ Found by reviewing this design against the shop, grader and installed libraries 
 |---|---|---|
 | One-run: buy → 1 browser context, 1 graph thread, 1 OTP, 1 order | offline (fake model + real shop) | **A** |
 | After `approve`, the run pays and sends the QR once (`tests/test_purchase_flow.py`) | offline | **B** |
+| Real FreshCart in Chromium through `run()`: purchase, gateway error, price change [93, 103], OTP at payment (`tests/test_purchase_real_shop.py`) | offline (scripted model, real shop) | **A**, **B**, money rules |
 | Lookups get no `request` tool and no `report(done)`; Pay is blocked without an approval | static + offline | **C** |
 | Routing unit tests: every decision × total × budget combination | pure unit | money rules |
 | Money invariants: pay only when the payment rule holds (§5.2); approval amount is `int`; ≤ 2 asks per total; never 2 clicks without re-observe | offline | wrong-amount pay, double orders |
@@ -558,7 +562,7 @@ Found by reviewing this design against the shop, grader and installed libraries 
 | Reply golden set (≥ 30; approve/decline precision 100 %) | live LLM | yes/no confusion |
 | Public evals ×3 + `evals/scenarios_extra.json` | end-to-end | hidden-set regressions, flakiness |
 
-**CI rule:** changes to `agent/prompts/`, `agent/routing.py` or `agent/graph/graph.py` must pass the offline suite; prompt changes also run the golden sets and the public evals.
+**CI rule:** changes to `agent/prompts/`, `agent/graph/routing.py` or `agent/graph/graph.py` must pass the offline suite; prompt changes also run the golden sets and the public evals.
 
 ---
 
@@ -578,32 +582,34 @@ Secondary: p50/p90 message → QR, LLM cost per task, share of `blocked` runs, L
 agent/
   main.py              run() driver: context, tracing, invoke/interrupt/resume loop, user reply
   settings.py          all configuration (env + .env, defaults in one place; see .env.example)
-  state.py             RunState (LangGraph state, dicts only)
-  context.py           RunContext (live objects, never checkpointed)
-  contract.py          run logic over the DTOs: new_run_request(), apply_plan_update(), diff_plans(), payment_allowed(); schema export
+  graph/               how the run is wired
+    graph.py           build_graph(): nodes, edges, compile(checkpointer)
+    routing.py         route_after_planner / _tool_exec / _human (pure, unit-tested)
+    state.py           RunState (LangGraph state, dicts only)
+    context.py         RunContext (live objects, never checkpointed; wall clock)
+  nodes/               planner.py runner.py tool_exec.py (+ pay guard) human.py (otp / approval) finish.py
+  domain/              the order record and money rules (no I/O, no LLM)
+    contract.py        new_run_request(), apply_plan_update(), diff_plans(), payment_allowed(); schema export
+    checkout.py        payment summary parsed by code, fingerprint, approval summary and breakdown text
+  runner/              what the runner is shown each step
+    brief.py           the step brief; names actions and what changed
+    playbook.py        parses prompts/steps.md, selects sections per page and intent
   schemas/             DTOs (pydantic models) — the Python counterpart of a Java `dto` package
     common.py          shared field types (Rupees, Intent, Uom, statuses) + Item
     plan.py            PlanUpdate, Plan, PlanDiff, ItemChange, PlanHistoryEntry
     page.py            Element, Observation, RunnerReport, SummaryLine
     brief.py           ActionRecord, MemoryItem (step brief inputs)
-    run.py             RunRequest, RequestInfo, User, Store, Limits, Checkout, Approval, Payment, PaymentAttempt, Order
+    run.py             RunRequest, RequestInfo, User, Store, Limits, Checkout, Approval, Payment, PaymentAttempt
     tools.py           runner tool argument DTOs (ClickArgs, FillArgs, RequestArgs, ReportArgs, ReportBuyArgs …)
-  graph/graph.py       build_graph(): nodes, edges, compile(checkpointer)
-  routing.py           route_after_tool_exec / route_after_human (pure, unit-tested)
-  checkout.py          payment summary parsed by code, fingerprint, approval summary and breakdown text
-  playbook.py          parses prompts/steps.md, selects sections per page and intent
-  brief.py             builds the runner's step brief; names actions and what changed
-  llm/llm.py           provider factory (Claude primary, Gemini fallback), breaker, prompt caching, logging, load_prompt, fakes
-  utils/tracing.py     Phoenix / LangSmith tracing with redaction
-  utils/untrusted.py   wrap_safe(): escape delimiter tags, cap length (injection layer 2)
-  nodes/               planner.py runner.py tool_exec.py (+ pay guard) human.py (otp / approval) finish.py
   tools/browser_tools.py   seven tools: ToolSpec, specs_for(intent), spec_named, tools_for(intent) (fixed order)
   browser/port.py          BrowserPort protocol + BrowserActionError
   browser/render.py        Observation → prompt text (escaped, capped)
-  browser/fake.py          FakeBrowser: scripted store for tests (sign-in, pay, gateway error, QR)
   browser/session.py       Playwright context, /mock block, same-origin, pay guard + pay request count
   browser/playwright_browser.py  BrowserPort on Playwright (dom.js observation, QR capture)
-  prompts/                 planner.md runner.md reply.md _master.md + steps.md (site playbook)
+  llm/llm.py           provider factory (Claude primary, Gemini fallback), breaker, prompt caching, logging, load_prompt, fakes
+  utils/tracing.py     Phoenix / LangSmith tracing with redaction
+  utils/untrusted.py   wrap_safe(): escape delimiter tags, cap length (injection layer 2)
+  prompts/             planner.md runner.md reply.md _master.md + steps.md (site playbook)
 docs/                  ARCHITECTURE.md, DECISIONS.md, CONTRIBUTING.md, contract.schema.json
 tests/                 offline guards, routing tests, golden sets (live)
 evals/scenarios_extra.json hidden-set proxy
@@ -653,7 +659,7 @@ Untrusted text reaches the models from the user's message and replies, and from 
 | 3. Explain | `reasoning` in every classifying output | Prompts ask the model to say when it ignored injected text; visible in the decision trail |
 | 4. Structured output only | `with_structured_output` / bound tools | The model cannot "say" anything outside the schema |
 | 5. Capability limits | graph + routing + browser | No pay tool exists; the payment request is network-blocked unless the live summary equals the approved one (§7); payment mode, budgets, user details and routing are code; lookups have no path to `payment` |
-| 6. Code checks on model claims | `agent/checkout.py`, pay guard | Totals must appear on the page; cart must match the brief; the user approves the exact total |
+| 6. Code checks on model claims | `agent/domain/checkout.py`, pay guard | Totals must appear on the page; cart must match the brief; the user approves the exact total |
 
 Worst case if a model is fully fooled: the runner adds a wrong item or the classifier misreads a reply. Layer 6 blocks a cart that differs from the brief, and the user still sees and approves the exact total.
 - No real shops, no real payments.

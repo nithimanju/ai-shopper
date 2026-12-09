@@ -12,9 +12,9 @@ from urllib.parse import urlparse
 
 from langchain_core.messages import BaseMessage
 
-from agent import playbook
 from agent.browser.render import render_observation
 from agent.llm import load_prompt
+from agent.runner import playbook
 from agent.schemas import ActionRecord, MemoryItem, Observation, RunRequest
 from agent.settings import Config
 from agent.utils.untrusted import wrap_safe

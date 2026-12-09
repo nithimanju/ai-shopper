@@ -41,7 +41,8 @@ class PriceQuote(BaseModel):
     model_config = STRICT
     item: str
     pack: str = ""
-    price_inr: Rupees
+    price_inr: Rupees = Field(description="Price of one pack, exactly as shown.")
+    packs: int = Field(default=1, ge=1, description="Packs needed for the plan quantity (2 L with 1 L packs → 2).")
 
 
 class _ReportFields(BaseModel):

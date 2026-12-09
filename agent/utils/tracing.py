@@ -7,11 +7,18 @@ import json
 import logging
 import os
 import re
-from collections.abc import Callable, Iterable, Iterator, Mapping, MutableMapping, Sequence
+from collections.abc import (
+    Callable,
+    Iterable,
+    Iterator,
+    Mapping,
+    MutableMapping,
+    Sequence,
+)
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from agent.settings import Config, load_settings
+from agent.settings import Config
 
 log = logging.getLogger(__name__)
 
@@ -35,11 +42,6 @@ class TracingSettings:
     api_key: str | None = field(default=None, repr=False)
     backend: Backend | None = None
     endpoint: str | None = None
-
-
-def settings_from_env(env: Mapping[str, str] | None = None) -> TracingSettings:
-    """`env=None`: process environment + `.env` via agent.settings."""
-    return settings_from_config(load_settings(env))
 
 
 def settings_from_config(config: Config) -> TracingSettings:

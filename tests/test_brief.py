@@ -1,7 +1,7 @@
 """The runner's step brief: built by code, fixed size, ids only on the live page, nothing secret."""
 
-from agent.brief import HISTORY, build_brief, history, outcome, target
-from agent.contract import new_run_request
+from agent.runner.brief import HISTORY, build_brief, history, outcome, target
+from agent.domain.contract import new_run_request
 from agent.schemas import ActionRecord, Element, MemoryItem, Observation, PlanUpdate
 from agent.settings import Config
 

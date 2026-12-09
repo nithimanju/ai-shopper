@@ -1,11 +1,11 @@
-"""agent.contract + agent.schemas: RunRequest is the single source of truth; only code moves money-related fields."""
+"""agent.domain.contract + agent.schemas: RunRequest is the single source of truth; only code moves money-related fields."""
 
 import json
 
 import pytest
 from pydantic import ValidationError
 
-from agent import contract as c
+from agent.domain import contract as c
 from agent import schemas as s
 
 PROFILE = {"name": "Asha", "phone": "9000000001"}

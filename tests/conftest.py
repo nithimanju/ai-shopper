@@ -21,3 +21,12 @@ def isolated_settings(request, monkeypatch):
     settings.get_settings.cache_clear()
     yield
     settings.get_settings.cache_clear()
+
+
+@pytest.fixture(scope="session")
+def shop():
+    """The real FreshCart on a free local port, shared by the test session; tests call shop.reset(**chaos)."""
+    from tests.shop_server import ShopServer
+
+    with ShopServer() as server:
+        yield server

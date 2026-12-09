@@ -5,24 +5,25 @@ import uuid
 
 import pytest
 
+from agent.settings import load_settings
 from agent.utils import tracing
 
 
 def test_off_by_default():
-    settings = tracing.settings_from_env({})
+    settings = tracing.settings_from_config(load_settings({}))
     assert not settings.enabled
     assert "SHOPPER_TRACING" in settings.reason
 
 
 def test_opt_in_without_key_stays_off():
-    settings = tracing.settings_from_env({"SHOPPER_TRACING": "langsmith"})
+    settings = tracing.settings_from_config(load_settings({"SHOPPER_TRACING": "langsmith"}))
     assert not settings.enabled
     assert "LANGSMITH_API_KEY" in settings.reason
 
 
 def test_enabled_with_key_and_custom_project():
     env = {"SHOPPER_TRACING": "LangSmith", "LANGSMITH_API_KEY": "lsv2_fake", "LANGSMITH_PROJECT": "dev"}
-    settings = tracing.settings_from_env(env)
+    settings = tracing.settings_from_config(load_settings(env))
     assert settings.enabled and settings.project == "dev"
 
 
@@ -57,7 +58,7 @@ def test_redact_nested_and_secret_keys():
 
 
 def test_run_config_without_tracing_has_no_callbacks():
-    config = tracing.run_config(tracing.settings_from_env({}), run_id="r1", thread_id="t1", tags=["buy"],
+    config = tracing.run_config(tracing.settings_from_config(load_settings({})), run_id="r1", thread_id="t1", tags=["buy"],
                                 metadata={"provider": "anthropic"})
     assert "callbacks" not in config
     assert config["tags"] == ["ai-shopper", "buy"]
@@ -79,14 +80,14 @@ def test_run_config_with_tracing_uses_redacting_client():
 
 @pytest.mark.live
 def test_live_trace_is_redacted():
-    if not tracing.settings_from_env().enabled:
+    if not tracing.settings_from_config(load_settings()).enabled:
         pytest.skip("set SHOPPER_TRACING=langsmith and LANGSMITH_API_KEY")
     from langchain_core.runnables import RunnableLambda
 
     from agent.settings import load_settings
     project = load_settings().langsmith_project
     marker = uuid.uuid4().hex[:8]
-    config = tracing.run_config(tracing.settings_from_env(), run_id=marker, thread_id=marker)
+    config = tracing.run_config(tracing.settings_from_config(load_settings()), run_id=marker, thread_id=marker)
     RunnableLambda(lambda text: f"echo {text}").invoke("otp 482913 for 9000000001", config=config)
     tracing.flush()
     assert tracing.trace_url(config)

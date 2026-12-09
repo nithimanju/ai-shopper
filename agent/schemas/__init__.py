@@ -1,4 +1,4 @@
-"""DTOs (pydantic models) passed between nodes, models and the run — ARCHITECTURE §5. Logic lives in agent.contract."""
+"""DTOs (pydantic models) passed between nodes, models and the run — ARCHITECTURE §5. Logic lives in agent.domain.contract."""
 
 from agent.schemas.brief import ActionRecord, MemoryItem
 from agent.schemas.common import (

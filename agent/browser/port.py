@@ -1,4 +1,4 @@
-"""The browser interface the runner works through — docs/ARCHITECTURE §9. Playwright (#5) and FakeBrowser implement it."""
+"""The browser interface the runner works through — docs/ARCHITECTURE §9. PlaywrightBrowser implements it."""
 
 from __future__ import annotations
 

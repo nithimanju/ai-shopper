@@ -8,11 +8,11 @@ import pytest
 from langgraph.graph import END, START, StateGraph
 
 from agent.llm import llm
-from agent.context import RunContext
+from agent.graph.context import RunContext
 from agent.schemas import RunRequest
 from agent.nodes.planner import planner
 from agent.settings import Config
-from agent.state import RunState
+from agent.graph.state import RunState
 
 SHOP = "http://127.0.0.1:5050"
 PROFILE = {"name": "Asha", "phone": "9000000001"}
