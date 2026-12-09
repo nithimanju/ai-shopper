@@ -10,6 +10,8 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from langgraph.types import Command  # noqa: E402
+
 from agent.browser import BrowserPort, BrowserSession, PlaywrightBrowser  # noqa: E402
 from agent.context import RunContext  # noqa: E402
 from agent.contract import idempotency_key, new_run_id, thread_id_for  # noqa: E402
@@ -45,7 +47,11 @@ def run_with(message: str, chat: Any, shop_url: str, *, config: Config | None = 
             ctx = RunContext(chat=chat, browser=browser, models=models or Models(config, run_id=run_id),
                              shop_url=shop_url, run_id=run_id, config=config)
             with tracing.session(trace_settings, thread_id):
-                state = build_graph().invoke({"message": message}, graph_config, context=ctx)
+                graph = build_graph()
+                state = graph.invoke({"message": message}, graph_config, context=ctx)
+                while "__interrupt__" in state:  # the graph paused for the user (docs/ARCHITECTURE §8.1)
+                    state = graph.invoke(Command(resume=_answer(state["__interrupt__"][0].value, chat, ctx)),
+                                         graph_config, context=ctx)
         report = RunnerReport.model_validate(state["runner_report"]) if state.get("runner_report") else None
         chat.say(final_reply(RunRequest.model_validate(state["run"]), report))
         return state
@@ -57,6 +63,17 @@ def run_with(message: str, chat: Any, shop_url: str, *, config: Config | None = 
         if url:
             log.info("Trace: %s", url)
         tracing.flush()
+
+
+def _answer(ask: dict[str, Any], chat: Any, ctx: RunContext) -> dict[str, Any]:
+    """Ask the user what the graph is waiting for. Resume values are checkpointed, so secrets go via the context."""
+    if ask.get("kind") == "otp":
+        code = chat.request_otp(ask["phone"])
+        code = str(code).strip() if code else ""
+        if code:
+            ctx.otp_inbox[ask["phone"]] = code
+        return {"reply": bool(code)}  # wrapped: Command(resume=None) crashes (CLAUDE.md gotcha)
+    raise RuntimeError(f"Unknown interrupt: {ask.get('kind')!r}")
 
 
 def graph_run_config(config: Config, *, run_id: str, thread_id: str) -> dict[str, Any]:

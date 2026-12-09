@@ -353,6 +353,8 @@ class ScriptedChatModel(BaseChatModel):
         if not self.script:
             raise AssertionError("ScriptedChatModel: script exhausted")
         item = self.script.pop(0)
+        if callable(item) and not isinstance(item, (AIMessage, BaseException)):
+            item = item(messages)  # a function of what the model was shown (tests that read the real page)
         if isinstance(item, BaseException):
             raise item
         message = item if isinstance(item, AIMessage) else AIMessage(content=item if isinstance(item, str) else json.dumps(item))

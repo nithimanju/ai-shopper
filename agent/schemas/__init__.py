@@ -15,6 +15,7 @@ from agent.schemas.page import (
     Observation,
     PayOutcome,
     RunnerReport,
+    SignInPage,
     SummaryFacts,
     SummaryLine,
 )
@@ -81,6 +82,7 @@ __all__ = [
     "RunnerReport",
     "Rupees",
     "ScrollArgs",
+    "SignInPage",
     "Store",
     "SummaryFacts",
     "SummaryLine",

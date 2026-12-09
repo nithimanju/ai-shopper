@@ -7,7 +7,8 @@ import pytest
 
 from agent.llm.llm import load_prompt
 
-VARS = {"planner": {"store_name", "message"}, "runner": {"store_name", "max_steps", "plan_json", "observation"}}
+VARS = {"planner": {"store_name", "message"}, "runner": {"store_name", "max_steps", "plan_json", "observation"},
+        "sign_in": {"store_name", "observation"}}
 
 
 @pytest.mark.parametrize("name", sorted(VARS))
