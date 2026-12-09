@@ -9,7 +9,7 @@ from agent import main
 from agent.llm import llm
 from agent.schemas import RunRequest
 from agent.settings import Config
-from tests.fakes import call, store
+from tests.harness import call
 
 SHOP = "http://127.0.0.1:5050"
 
@@ -38,7 +38,7 @@ def test_buy_that_gets_blocked_replies_once_and_pays_nothing():
     chat = RecordingChat()
     models = llm.fake_models([plan("buy", items=[{"name": "onion", "qty": 2, "uom": "kg"}])],
                              navigator=[call("report", kind="blocked", message="The site is down.")])
-    state = main.run_with("get me 2 kg onions", chat, SHOP, config=Config(), models=models, browser=store())
+    state = main.run_with("get me 2 kg onions", chat, SHOP, config=Config(), models=models)
     run = RunRequest.model_validate(state["run"])
     assert run.plan.intent == "buy" and run.payment_status == "ready" and run.status == "blocked"
     assert state["decision_trail"][0]["node"] == "planner"
@@ -48,12 +48,10 @@ def test_buy_that_gets_blocked_replies_once_and_pays_nothing():
 def test_lookup_reply_and_thread_id_is_stable():
     first = main.run_with("price of salt?", RecordingChat(), SHOP, config=Config(),
                           models=llm.fake_models([plan("lookup", items=[{"name": "salt", "qty": 1}])],
-                                                 navigator=[call("report", kind="answered", message="₹28")]),
-                          browser=store())
+                                                 navigator=[call("report", kind="answered", message="₹28")]))
     second = main.run_with("price of  salt?", RecordingChat(), SHOP, config=Config(),
                            models=llm.fake_models([plan("lookup", items=[{"name": "salt", "qty": 1}])],
-                                                  navigator=[call("report", kind="answered", message="₹28")]),
-                           browser=store())
+                                                  navigator=[call("report", kind="answered", message="₹28")]))
     a, b = (RunRequest.model_validate(s["run"]).request for s in (first, second))
     assert a.thread_id == b.thread_id and a.run_id != b.run_id
 

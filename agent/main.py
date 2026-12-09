@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import logging
 import sys
 from pathlib import Path
@@ -12,10 +11,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from langgraph.types import Command  # noqa: E402
 
-from agent.browser import BrowserPort, BrowserSession, PlaywrightBrowser  # noqa: E402
-from agent.context import RunContext  # noqa: E402
-from agent.contract import idempotency_key, new_run_id, thread_id_for  # noqa: E402
+from agent.browser import BrowserSession, PlaywrightBrowser  # noqa: E402
+from agent.domain.contract import idempotency_key, new_run_id, thread_id_for  # noqa: E402
 from agent.graph import build_graph  # noqa: E402
+from agent.graph.context import RunContext  # noqa: E402
 from agent.llm import Models  # noqa: E402
 from agent.settings import Config, get_settings  # noqa: E402
 from agent.utils import tracing  # noqa: E402
@@ -31,7 +30,7 @@ def run(message, chat, shop_url):
 
 
 def run_with(message: str, chat: Any, shop_url: str, *, config: Config | None = None,
-             models: Models | None = None, browser: BrowserPort | None = None) -> dict[str, Any]:
+             models: Models | None = None) -> dict[str, Any]:
     config = config or get_settings()
     tracing.disable_auto_tracing()
     run_id = new_run_id()
@@ -39,12 +38,9 @@ def run_with(message: str, chat: Any, shop_url: str, *, config: Config | None = 
     trace_settings = tracing.settings_from_config(config)
     graph_config = graph_run_config(config, run_id=run_id, thread_id=thread_id)
     try:
-        with contextlib.ExitStack() as stack:
-            if browser is None:  # one headless Chromium context for the whole run (failure A)
-                session = stack.enter_context(BrowserSession(shop_url, config))
-                browser = PlaywrightBrowser(session)
-            ctx = RunContext(chat=chat, browser=browser, models=models or Models(config, run_id=run_id),
-                             shop_url=shop_url, run_id=run_id, config=config)
+        with BrowserSession(shop_url, config) as session:  # one Chromium context for the whole run (failure A)
+            ctx = RunContext(chat=chat, browser=PlaywrightBrowser(session), shop_url=shop_url, run_id=run_id,
+                             models=models or Models(config, run_id=run_id), config=config)
             with tracing.session(trace_settings, thread_id, message or "") as record_run:
                 graph = build_graph()
                 state = graph.invoke({"message": message}, graph_config, context=ctx)

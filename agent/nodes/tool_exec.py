@@ -12,12 +12,13 @@ from typing import Any
 from langgraph.runtime import Runtime
 from pydantic import ValidationError
 
-from agent import playbook
-from agent.brief import outcome, path, target
 from agent.browser.port import BrowserActionError
-from agent.checkout import read_summary
-from agent.context import RunContext
-from agent.contract import payment_allowed
+from agent.domain.checkout import read_summary
+from agent.domain.contract import payment_allowed
+from agent.graph.context import RunContext
+from agent.graph.state import RunState
+from agent.runner import playbook
+from agent.runner.brief import outcome, path, target
 from agent.schemas import (
     ActionRecord,
     Observation,
@@ -25,7 +26,6 @@ from agent.schemas import (
     RunnerReport,
     RunRequest,
 )
-from agent.state import RunState
 from agent.tools import spec_named
 from agent.utils import tracing
 
@@ -42,6 +42,8 @@ def tool_exec(state: RunState, runtime: Runtime[RunContext]) -> dict[str, Any]:
     n = len(actions) + 1
     if n > run.request.limits.max_runner_steps:  # hard cap, whatever the model sent
         return finish_with(run, "blocked", "Step limit reached.")
+    if ctx.out_of_time():
+        return finish_with(run, "blocked", "Ran out of time.")
 
     call = state.get("call") or {}
     name = call.get("name")

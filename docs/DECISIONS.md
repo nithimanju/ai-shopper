@@ -48,6 +48,9 @@ New entries go at the bottom; superseded entries are never deleted — mark them
 | D-32 | 2026-12-10 | Seven generic runner tools: `request(otp\|approval)`, `fill` with `{phone}`/`{otp}`, one flat `report` (done sends the QR) | **Overridden** (human design, AI evaluated first) |
 | D-33 | 2026-12-10 | Runner gets a fresh step brief each step (plan, user memory, playbook, recent actions, live page) instead of a growing chat; unused state and schemas removed | **Overridden** (human design, AI review and conditions) |
 | D-34 | 2026-12-10 | Batch up to 4 runner actions per page — deferred to the end (issue #34) | Deferred (human decision, AI-designed conditions) |
+| D-35 | 2026-12-10 | Correctness fixes before the grader: nothing-to-shop-for skips the browser, code computes multi-pack totals, OTP limit 3, wall clock enforced (issue #36) | AI-found (from live runs and the assessment review) |
+| D-36 | 2026-12-10 | Real-FreshCart purchase tests (#37); package layout `graph/`, `domain/`, `runner/`; test-only wrappers removed | Human request, AI-designed layout |
+| D-37 | 2026-12-10 | Remove FakeBrowser; every flow test runs on the real local FreshCart (supersedes the fake-store part of D-28) | Human decision after AI trade-off |
 
 ---
 
@@ -374,6 +377,39 @@ How the conversation went:
   - every executed or skipped action is recorded in history.
 - **Human decided:** *"let's add a decision and add issue so we can do at last."* It's a speed improvement, not a correctness fix, so it comes after the grader passes and the remaining correctness fixes.
 - **Trade-off accepted:** more model calls per run until then.
+
+## D-35 · Correctness fixes before the grader — AI-found
+
+Found in the human's live runs of 10 Dec and the AI's walk through the assessment rules (issue #36):
+
+- **"I am not feeling well"** reached the runner, which replied *"The plan contained no question to answer…"*, exposing internals. Now a plan with no items and no questions goes `planner → finish` with a code-written reply about what the assistant can do. No browser, no runner call.
+- **The runner multiplied prices** ("5 L would cost ₹340"), which the master prompt forbids. `PriceQuote` now carries `packs`, the runner reports only pack prices, and `finish` adds "5 × ₹68 = ₹340, before any delivery fee" in code.
+- **`SHOPPER_MAX_OTPS` raised from 2 to 3.** Session expiry plus an OTP at payment needs three codes, so 2 would block that hidden-set combination. The public scenarios still assert at most 2 where they set it.
+- **`SHOPPER_WALL_CLOCK_S` existed but nothing checked it.** `tool_exec` now ends the run blocked ("Ran out of time.") before the grader's 10-minute kill, so the user still gets an honest "nothing was paid" message.
+
+## D-36 · Real-shop purchase tests, folder layout, last dead code — human request
+
+- **Real-shop tests (issue #37).** `tests/test_purchase_real_shop.py` runs `run()` on the real FreshCart in Chromium. The navigator is a scripted policy that reads only the step brief, so the tests also prove the brief carries enough for each next step. Four flows pass:
+  - purchase: one SMS, approval asked once at ₹93, one ₹93 order, PNG QR sent with 93, OTP absent from state and briefs;
+  - gateway error: retried under the same approval;
+  - price change after yes: approvals [93, 103], one ₹103 order;
+  - OTP at payment: 2 codes.
+- **Human:** *"remove unwanted code, organize the code files into the respective folders."*
+  - **AI removed:** `make_models()` and `tracing.settings_from_env()`, wrappers only tests called (tests now build `Models(load_settings(env))` / `settings_from_config(load_settings(env))`), and `FakeBrowser.empty_store()`, which nothing called. `fake_models()` and `shutdown_phoenix()` stay as deliberate test helpers.
+  - **Layout:** `agent/graph/` (graph, routing, state, context: how the run is wired), `agent/domain/` (contract, checkout: the order record and money rules), `agent/runner/` (brief, playbook: what the runner is shown). `main.py` and `settings.py` stay at the top, because CLAUDE.md rules and the grader point at them. The schema export is now `python -m agent.domain.contract --schema`.
+
+## D-37 · Remove FakeBrowser — human decision
+
+- **Human asked:** *"do we need FakeBrowser now?"*
+- **AI answered:** no running agent needs it, since `run()` always opens real Chromium. The AI suggested keeping it until after submission for test speed (about 30 tests in seconds) and cheap corner cases, with real-shop tests as the end-to-end check.
+- **Human decided:** *"if this is not required can we remove it?"*
+- **Decision:**
+  - Deleted `agent/browser/fake.py`, `tests/test_browser_fake.py` and the `browser=` parameter of `run_with`.
+  - Every flow test (purchases, money rules, corrections, limits, tracing) now runs `run()` on the real FreshCart served locally: one server per test session, reset per test.
+  - `tests/harness.py` holds the scripted runner: a `policy` that reads only the step brief, plus `then(...)` for per-test overrides such as "click Pay before approval".
+- **AI-found while porting:** the session's "Payment is not allowed" block page had no error marker, so the runner's history only said "now at /pay". It is now `role="alert"`, so the history line says why.
+- **Trade-offs accepted:** the offline suite takes about 95 s instead of 35 s, and every flow test needs Chromium. In return, there's no second hand-written shop to keep in sync, and the money rules are tested on the real pages.
+- D-28's fake store was a scaffold, now retired; the `BrowserPort` interface stays.
 
 ## Process note (2026-12-10)
 

@@ -3,8 +3,8 @@
 import json
 from pathlib import Path
 
-from agent import playbook
-from agent.checkout import breakdown, read_summary
+from agent.runner import playbook
+from agent.domain.checkout import breakdown, read_summary
 from agent.schemas import Element, Observation
 from agent.utils.untrusted import wrap_safe
 
@@ -37,7 +37,7 @@ def test_lookup_never_gets_sign_in_or_payment_sections():
 
 
 def test_unknown_page_gets_the_table_of_contents():
-    from agent.brief import rules_for
+    from agent.runner.brief import rules_for
 
     text = rules_for(page("/help"), "buy")
     assert "read_playbook" in text and "payment summary" in text
@@ -49,7 +49,7 @@ def test_page_cannot_fake_a_playbook_block():
 
 
 def test_no_eval_texts_or_mock_paths_in_the_playbook():
-    text = (Path(playbook.__file__).parent / "prompts" / "steps.md").read_text(encoding="utf-8")
+    text = (Path(playbook.__file__).parents[1] / "prompts" / "steps.md").read_text(encoding="utf-8")
     scenarios = json.loads(Path("evals/scenarios.json").read_text(encoding="utf-8"))
     messages = [s["message"] for s in (scenarios if isinstance(scenarios, list) else scenarios["scenarios"])]
     assert "/mock" not in text.replace("`/mock` paths", "")

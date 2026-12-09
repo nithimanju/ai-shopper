@@ -12,12 +12,11 @@ from agent.llm.llm import (
     fake_models,
     is_provider_error,
     load_prompt,
-    make_models,
     provider_model,
 )
 
 __all__ = [
     "JsonlLLMLogger", "LLMConfigError", "Models", "ProviderBreaker", "RefusalError", "ScriptedChatModel",
-    "StructuredOutputError", "add_cache_markers", "fake_models", "is_provider_error", "load_prompt", "make_models",
+    "StructuredOutputError", "add_cache_markers", "fake_models", "is_provider_error", "load_prompt",
     "provider_model",
 ]

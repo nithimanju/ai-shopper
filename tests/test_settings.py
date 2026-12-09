@@ -21,9 +21,9 @@ def test_defaults_without_any_env():
 
 def test_mapping_values_are_parsed_and_case_insensitive():
     c = s.Config.model_validate({"SHOPPER_LLM_PRIMARY": "Google", "SHOPPER_TRACING": "LangSmith",
-                                 "SHOPPER_PROMPT_CACHE": "off", "SHOPPER_MAX_OTPS": "3",
+                                 "SHOPPER_PROMPT_CACHE": "off", "SHOPPER_MAX_OTPS": "5",
                                  "SHOPPER_REFUSAL_FALLBACK_MODELS": '["m1"]', "ANTHROPIC_API_KEY": "sk"})
-    assert (c.llm_primary, c.tracing, c.prompt_cache, c.max_otps) == ("google", "langsmith", False, 3)
+    assert (c.llm_primary, c.tracing, c.prompt_cache, c.max_otps) == ("google", "langsmith", False, 5)
     assert c.refusal_fallback_models == ["m1"] and c.api_key("anthropic") == "sk"
 
 

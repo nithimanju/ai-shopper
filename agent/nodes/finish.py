@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from agent.graph.state import RunState
 from agent.schemas import RunnerReport, RunRequest
-from agent.state import RunState
 
 NOTHING_PAID = "Nothing was ordered or paid."
 
@@ -16,13 +16,20 @@ def finish(state: RunState) -> dict[str, Any]:
     return {"final": final_reply(run, report)}
 
 
+def quantity_cost(prices: list[dict[str, Any]]) -> str:
+    """Code-side arithmetic for lookups of more than one pack ("5 × ₹68 = ₹340"); models never add up prices."""
+    lines = [f"{p['packs']} × ₹{p['price_inr']} = ₹{p['packs'] * p['price_inr']} for {p['item']}"
+             for p in prices if p.get("packs", 1) > 1]
+    return f" For your quantity: {'; '.join(lines)}, before any delivery fee." if lines else ""
+
+
 def final_reply(run: RunRequest, report: RunnerReport | None) -> str:
     kind = report.kind if report else "blocked"
     if kind == "done" and run.approval:
         return (f"Done: your order for ₹{run.approval.amount_inr} is placed. I've sent the UPI QR code; "
                 "scan it to complete the payment.")
     if kind == "answered" and report.answer:
-        return report.answer
+        return report.answer + quantity_cost(report.prices)
     if kind == "unavailable":
         missing = ", ".join(report.unavailable_items) or "those items"
         return f"Sorry, I couldn't find {missing} in the store. {NOTHING_PAID}"

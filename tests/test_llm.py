@@ -8,7 +8,7 @@ from pydantic import BaseModel
 
 from agent.llm import llm
 from agent.schemas import PlanUpdate
-from agent.settings import Config
+from agent.settings import Config, load_settings
 
 KEYS = {"ANTHROPIC_API_KEY": "sk-test", "GOOGLE_API_KEY": "g-test"}
 
@@ -30,7 +30,7 @@ MESSAGES = [SystemMessage("You are a test."), HumanMessage("hi")]
 
 
 def models_for(env):
-    return llm.make_models(env=env)
+    return llm.Models(load_settings(env))
 
 
 def test_defaults_from_env():
@@ -61,7 +61,7 @@ def test_env_overrides_and_validation():
     assert (m.primary, m.fallback, m.config.prompt_cache) == ("google", None, False)
     assert m.config.model_for("google", "navigator") == "gemini-x" and m.config.effort_for("navigator") == "high"
     assert m.config.cache_control == {"type": "ephemeral", "ttl": "1h"}
-    with pytest.raises(llm.LLMConfigError):
+    with pytest.raises(ValueError):  # invalid settings fail when loaded (agent/settings.py)
         models_for({**KEYS, "SHOPPER_LLM_PRIMARY": "openai"})
 
 

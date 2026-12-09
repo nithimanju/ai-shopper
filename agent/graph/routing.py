@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
-from agent.state import RunState
+from agent.graph.state import RunState
+
+
+def route_after_planner(state: RunState) -> str:
+    """A plan with nothing to buy or look up ends at once; otherwise the runner starts."""
+    return "finish" if state.get("runner_report") else "runner"
 
 
 def route_after_tool_exec(state: RunState) -> str:

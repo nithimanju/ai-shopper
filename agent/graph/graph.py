@@ -8,14 +8,18 @@ from __future__ import annotations
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 
-from agent.context import RunContext
+from agent.graph.context import RunContext
+from agent.graph.routing import (
+    route_after_human,
+    route_after_planner,
+    route_after_tool_exec,
+)
+from agent.graph.state import RunState
 from agent.nodes.finish import finish
 from agent.nodes.human import human
 from agent.nodes.planner import planner
 from agent.nodes.runner import runner
 from agent.nodes.tool_exec import tool_exec
-from agent.routing import route_after_human, route_after_tool_exec
-from agent.state import RunState
 
 
 def build_graph(checkpointer=None):
@@ -26,7 +30,7 @@ def build_graph(checkpointer=None):
     graph.add_node("human", human)
     graph.add_node("finish", finish)
     graph.add_edge(START, "planner")
-    graph.add_edge("planner", "runner")
+    graph.add_conditional_edges("planner", route_after_planner, ["runner", "finish"])
     graph.add_edge("runner", "tool_exec")
     graph.add_conditional_edges("tool_exec", route_after_tool_exec, ["runner", "human", "finish"])
     graph.add_conditional_edges("human", route_after_human, ["runner", "finish"])

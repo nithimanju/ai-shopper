@@ -24,7 +24,7 @@ from agent.settings import Config, get_settings
 
 log = logging.getLogger(__name__)
 
-_BLOCKED_PAGE = "<!doctype html><title>Blocked</title><p>{reason}</p>"
+_BLOCKED_PAGE = "<!doctype html><title>Blocked</title><p role=\"alert\">{reason}</p>"  # an error line for the runner
 
 
 class BrowserSession:

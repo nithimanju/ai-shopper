@@ -14,7 +14,7 @@ from urllib.parse import urlparse
 
 from agent.schemas import Observation
 
-_FILE = Path(__file__).parent / "prompts" / "steps.md"
+_FILE = Path(__file__).parents[1] / "prompts" / "steps.md"
 _HEADER = re.compile(r"^## (.+)$", re.M)
 
 
