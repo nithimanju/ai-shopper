@@ -20,13 +20,13 @@
     }
     return el.getAttribute('role') || 'control';
   };
+  // Never echo what was typed into a text box (phone numbers, one-time codes): only labels and placeholders.
   const nameOf = (el) => clean(
     el.getAttribute('aria-label') ||
     (el.tagName === 'INPUT' && ['button', 'submit'].includes(el.type) ? el.value : '') ||
-    el.innerText ||
+    (roleOf(el) === 'textbox' ? '' : el.innerText) ||
     el.getAttribute('placeholder') ||
     el.getAttribute('title') ||
-    el.value ||
     el.name
   );
   const contextOf = (el) => {

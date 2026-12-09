@@ -43,6 +43,7 @@ New entries go at the bottom; superseded entries are never deleted — mark them
 | D-27 | 2026-12-08 | Code layout: DTOs in `agent/schemas/`, `llm/`, `utils/`, `graph/` packages; docs in `docs/` | Human |
 | D-28 | 2026-12-08 | Runner node + tools before the browser session, behind a `BrowserPort` with a `FakeBrowser` | Merged (human order, AI condition) |
 | D-29 | 2026-12-09 | Browser session (#5) and DOM observation (#6) built together, real FreshCart behind `BrowserPort` | Accepted (human choice) |
+| D-30 | 2026-12-09 | Sign-in as two nodes; the OTP travels through the run context, not state | AI-found (refines issue #8) |
 
 ---
 
@@ -282,6 +283,13 @@ New entries go at the bottom; superseded entries are never deleted — mark them
 - **Why:** the last real run told the user milk wasn't sold, because the agent was searching an empty fake store. Doing both at once removes that gap in one step.
 - **AI-found while testing:** a guard that **fulfils** a cross-origin request with a 403 looks like a successful fetch to the page's own script; the guard now **aborts** other hosts. `/mock` and the payment block still answer with a visible reason, so the runner can explain them.
 - **Trade-off accepted:** the browser tests take about 30 s, because they drive real Chromium.
+
+## D-30 · Sign-in: two nodes, OTP outside state — AI-found
+
+- **Issue #8 asked for:** one `sign_in` node that sends the OTP, then interrupts, with the step before the interrupt kept idempotent; the code passed back as `{"reply": code}`; OTPs never written to state or logs.
+- **AI found two conflicts:** (1) LangGraph re-runs an interrupted node from its start, so an OTP sent in the same node as the interrupt would lose its count on resume; (2) resume values are stored in the checkpoint, so `{"reply": code}` would write the OTP into state.
+- **Decision:** `sign_in` sends the OTP and counts it; `enter_otp` begins with the interrupt. The driver puts the code in `RunContext.otp_inbox` (never checkpointed) and resumes with `{"reply": true/false}`. The page reader stops echoing typed text box values. The sign-in reader's element ids are checked against the page before anything is typed.
+- **Trade-off accepted:** one extra node, and two to four small reasoning-model calls per sign-in (the reader classifies each page).
 
 ## AI mistakes caught (for the AI usage report)
 

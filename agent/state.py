@@ -14,6 +14,8 @@ class RunState(TypedDict, total=False):
     messages: Annotated[list, add_messages]
     runner_report: dict[str, Any] | None  # RunnerReport.model_dump() once the runner finishes
     runner_actions: Annotated[list[str], operator.add]  # "tool:args@url" signatures, for the loop detector
+    sign_in_step: str | None  # need_otp | retry | signed_in | blocked
+    otp_attempts: int
     reply: str | None
     said: list[str]
     decision_trail: Annotated[list[dict[str, Any]], operator.add]

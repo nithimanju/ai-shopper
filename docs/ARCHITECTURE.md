@@ -416,10 +416,18 @@ Runner step cap (`max_runner_steps`), loop detector (same action on same URL ×3
 
 ## 10. Sign-in
 
-- Only when the site redirects to login (FreshCart: at checkout). Lookups never sign in.
-- Phone from `request.user.phone`; send OTP; **interrupt `otp`**; fill; verify.
-- OTP budget derived from `otps_requested` in state (survives resume). `None` / budget spent → `finish`.
-- `payment_status` decides where to return (`payment` when signed out mid-payment, otherwise `runner`). FreshCart keeps the cart across re-sign-in.
+Entered when the runner reports `needs_signin` (FreshCart: at checkout). Lookups never reach it. Two nodes (`agent/nodes/sign_in.py`, D-30):
+
+| Node | Does | Writes |
+|---|---|---|
+| `sign_in` | Reads the page with the sign-in reader (`agent/prompts/sign_in.md`, `SignInPage`). Phone form → fills `request.user.phone` (never from a model), clicks send, counts the OTP. Already on the code form → sends nothing. Already signed in → back to the runner. | `run.otps_requested`, `sign_in_step` |
+| `enter_otp` | **Starts with `interrupt({"kind": "otp", "phone": …})`** (nothing with side effects before it, because the node re-runs on resume). Takes the code from `RunContext.otp_inbox`, fills it, submits, reads the page again. Still on the code form → one more try (`otp_attempts` < `max_otps`, no new SMS); signed in → back to the runner with the new page. | `otp_attempts`, `sign_in_step` |
+
+- **The code never enters state.** LangGraph checkpoints resume values, so the driver (`run()`) calls `chat.request_otp`, puts the code in `RunContext.otp_inbox`, and resumes with only `{"reply": true/false}`. The page reader (`dom.js`) never echoes typed text box values, so the code can't reach the model either.
+- **The reader's ids are checked in code:** a form whose `input_id` / `submit_id` isn't on the page is treated as `other` → blocked, nothing typed.
+- No code / limit reached / form not found → `blocked` with a reason the user sees ("I couldn't finish: …").
+- Routing (`agent/routing.py`): `route_after_sign_in` / `route_after_enter_otp` → `enter_otp`, `runner`, or `payment` when signed out mid-payment (`payment_status == paying`; ends the run until #11 exists). FreshCart keeps the cart across sign-in.
+- **Verified offline:** fake store (happy path, wrong code then right, no answer, limit, budget, already signed in, untrusted ids) and the real FreshCart (one SMS, reaches the ₹93 summary, code absent from state, no order).
 
 ---
 

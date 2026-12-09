@@ -32,6 +32,18 @@ class Observation(BaseModel):
     errors: list[str] = Field(default_factory=list)
 
 
+class SignInPage(BaseModel):
+    """What the sign-in reader sees: which form is shown and which element ids to use — docs/ARCHITECTURE §10."""
+
+    model_config = STRICT
+
+    reasoning: str
+    kind: Literal["phone_form", "otp_form", "signed_in", "other"]
+    input_id: int | None = Field(default=None, description="Text box for the phone number or the code.")
+    submit_id: int | None = Field(default=None, description="Button that sends the form.")
+    error: str | None = Field(default=None, description="Error text shown on the page, if any.")
+
+
 class RunnerReport(BaseModel):
     model_config = STRICT
 

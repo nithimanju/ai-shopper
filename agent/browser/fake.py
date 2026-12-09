@@ -28,6 +28,10 @@ class FakeBrowser:
     delivery_fee_inr: int = 25
     free_delivery_from_inr: int = 199
     signin_required: bool = False
+    otp_code: str = "424242"  # the code the fake "SMS" carries
+    otps_sent: list[str] = field(default_factory=list)  # phones an OTP was sent to
+    signed_in: bool = False
+    otp_error: str = ""
     page: str = "home"
     query: str = ""
     typed: str = ""
@@ -76,8 +80,14 @@ class FakeBrowser:
             return Observation(url=self._url(), title="Cart", text=text, elements=elements)
         if self.page == "login":
             add("textbox", "Mobile number", is_input=True)
-            add("button", "Send OTP", on_click=lambda: None)
+            add("button", "Send OTP", on_click=self._send_otp)
             return Observation(url=self._url(), title="Sign in", text="Sign in to continue.", elements=elements)
+        if self.page == "verify":
+            add("textbox", "OTP", is_input=True)
+            add("button", "Verify", on_click=self._verify)
+            errors = [self.otp_error] if self.otp_error else []
+            return Observation(url=self._url(), title="Enter OTP", text="We sent a 6-digit code.",
+                               elements=elements, errors=errors)
         subtotal, delivery, total = self._totals()
         text = "\n".join([*(f"{n} × {q}: ₹{line}" for _, n, q, line in self._lines()),
                           f"Delivery: ₹{delivery}", f"Total ₹{total}"])
@@ -116,7 +126,7 @@ class FakeBrowser:
 
     def _url(self) -> str:
         suffix = {"home": "/", "results": f"/?q={self.query}", "cart": "/cart", "login": "/login",
-                  "checkout": "/checkout"}[self.page]
+                  "verify": "/verify", "checkout": "/checkout"}[self.page]
         return self.base_url + suffix
 
     def _go(self, page: str) -> None:
@@ -147,7 +157,18 @@ class FakeBrowser:
         if not self.cart:
             self.page = "cart"
         else:
-            self.page = "login" if self.signin_required else "checkout"
+            self.page = "login" if self.signin_required and not self.signed_in else "checkout"
+
+    def _send_otp(self) -> None:
+        self.otps_sent.append(self.typed.strip())
+        self.typed, self.otp_error, self.page = "", "", "verify"
+
+    def _verify(self) -> None:
+        if self.typed.strip() == self.otp_code:
+            self.signed_in, self.otp_error = True, ""
+            self._checkout()
+        else:
+            self.otp_error = "Wrong or expired OTP."
 
     def _pay(self) -> None:
         raise BrowserActionError("Payment is not allowed in this step.")

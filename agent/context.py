@@ -26,3 +26,4 @@ class RunContext:
     shop_url: str
     run_id: str
     config: Config = field(default_factory=get_settings)
+    otp_inbox: dict[str, str] = field(default_factory=dict, repr=False)

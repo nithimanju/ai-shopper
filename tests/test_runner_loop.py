@@ -9,7 +9,7 @@ from agent import main
 from agent.llm import llm
 from agent.schemas import RunnerReport, RunRequest
 from agent.settings import Config
-from tests.fakes import RecordingChat, call, plan_json, store
+from tests.fakes import RecordingChat, call, plan_json, sign_in_reader, store
 
 SHOP = "http://fake.store"
 
@@ -52,10 +52,14 @@ def test_unavailable_and_needs_signin():
                                                          call("report_unavailable", items=["basmati rice"])])
     assert report.unavailable_items == ["basmati rice"] and "couldn't find basmati rice" in chat.said[0]
 
+    # needs_signin now hands over to the sign-in nodes; with no code from the user the run ends blocked
     script = [call("goto", path="/?q=salt"), call("click", element_id=4), call("goto", path="/checkout"),
               call("report_needs_signin")]
-    _, report, _, _ = go("get salt", plan_json(), script, browser=store(signin_required=True))
-    assert report.kind == "needs_signin"
+    models = llm.fake_models([plan_json(), sign_in_reader], navigator=script)
+    state = main.run_with("get salt", RecordingChat(otp_replies=[None]), SHOP, config=Config(), models=models,
+                          browser=store(signin_required=True))
+    report = RunnerReport.model_validate(state["runner_report"])
+    assert report.kind == "blocked" and "No one-time code" in report.reasoning
 
 
 def test_lookup_cannot_use_report_at_summary_and_bad_calls_are_corrected():
