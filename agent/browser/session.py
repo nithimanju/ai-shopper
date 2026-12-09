@@ -37,6 +37,7 @@ class BrowserSession:
         self._allowed_hosts = {self._shop.netloc, *self.config.allowed_hosts}
         self.headless = self.config.headless if headless is None else headless
         self.payment_allowed = False
+        self.pay_requests = 0  # pay POSTs let through by the guard
         self._playwright: Playwright | None = None
         self._browser: Browser | None = None
         self.context: BrowserContext | None = None
@@ -82,15 +83,8 @@ class BrowserSession:
             raise BrowserActionError("That page is not available to the agent.")
         self.page.goto(self.shop_url + path, wait_until="domcontentloaded")
 
-    def screenshot_element(self, selector_or_locator: Any) -> bytes:
-        locator = self.page.locator(selector_or_locator) if isinstance(selector_or_locator, str) else selector_or_locator
-        return locator.screenshot()
-
-    def screenshot_page(self) -> bytes:
-        return self.page.screenshot(full_page=True)
-
     def allow_payment(self, allowed: bool) -> None:
-        """Only the payment node (#11) switches this on, after its pay guard passes."""
+        """Only tool_exec switches this on, from payment_allowed(run) against the live summary."""
         self.payment_allowed = allowed
 
     # --- route guard ------------------------------------------------------------
@@ -108,6 +102,8 @@ class BrowserSession:
         if request.method == "POST" and url.path == self.config.pay_path and not self.payment_allowed:
             return route.fulfill(status=403, content_type="text/html",
                                  body=_BLOCKED_PAGE.format(reason="Payment is not allowed in this step."))
+        if request.method == "POST" and url.path == self.config.pay_path:
+            self.pay_requests += 1
         return route.continue_()
 
 

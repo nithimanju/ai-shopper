@@ -20,7 +20,8 @@ class ClickArgs(BaseModel):
 class FillArgs(BaseModel):
     model_config = STRICT
     element_id: int = Field(ge=1, description="Id of a text box in the latest observation.")
-    text: str
+    text: str = Field(description='Text to type. Exactly "{phone}" or "{otp}" makes code type the user\'s mobile '
+                                  "number or the code the user gave; you never type those yourself.")
     reasoning: str = _REASON
 
 
@@ -43,31 +44,36 @@ class PriceQuote(BaseModel):
     price_inr: Rupees
 
 
-class ReportAnswerArgs(BaseModel):
+class _ReportFields(BaseModel):
     model_config = STRICT
-    answer: str = Field(description="One or two sentences for the user; every price as digits with ₹.")
-    prices: list[PriceQuote] = Field(default_factory=list)
+    message: str | None = Field(default=None, description="answered: one or two sentences for the user, every price "
+                                "as digits with ₹. blocked: what stopped you. Otherwise null.")
+    items: list[str] = Field(default_factory=list, description="unavailable: the plan items not sold here.")
+    alternatives: list[str] = Field(default_factory=list, description="unavailable: close products you saw.")
+    prices: list[PriceQuote] = Field(default_factory=list, description="answered: the prices you read.")
     reasoning: str = _REASON
 
 
-class ReportUnavailableArgs(BaseModel):
+class ReportArgs(_ReportFields):
+    """Lookups and questions."""
+
+    kind: Literal["answered", "unavailable", "blocked"]
+
+
+class ReportBuyArgs(_ReportFields):
+    """Purchases: `done` also sends the payment QR (code)."""
+
+    kind: Literal["done", "unavailable", "blocked"]
+
+
+class RequestArgs(BaseModel):
     model_config = STRICT
-    items: list[str] = Field(min_length=1)
-    alternatives: list[str] = Field(default_factory=list)
+    what: Literal["otp", "approval"] = Field(description="otp: after the site sent a code. approval: on the payment "
+                                                         "summary, before paying.")
     reasoning: str = _REASON
 
 
-class ReportNeedsSigninArgs(BaseModel):
+class ReadPlaybookArgs(BaseModel):
     model_config = STRICT
-    reasoning: str = _REASON
-
-
-class ReportBlockedArgs(BaseModel):
-    model_config = STRICT
-    reason: str
-    reasoning: str = _REASON
-
-
-class ReportAtSummaryArgs(BaseModel):
-    model_config = STRICT
+    section: str = Field(description="A section name from the playbook table of contents.")
     reasoning: str = _REASON

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-DELIMITER_TAGS = ("user_message", "user_reply", "plan", "page")
+DELIMITER_TAGS = ("user_message", "user_reply", "plan", "page", "playbook", "memory", "history")
 TRUNCATED = " [truncated]"
 
 # Our tags in any case, with optional spaces/slash: <page>, </ Page >, <USER_MESSAGE >

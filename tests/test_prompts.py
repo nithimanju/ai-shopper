@@ -7,8 +7,9 @@ import pytest
 
 from agent.llm.llm import load_prompt
 
-VARS = {"planner": {"store_name", "message"}, "runner": {"store_name", "max_steps", "plan_json", "observation"},
-        "sign_in": {"store_name", "observation"}}
+VARS = {"planner": {"store_name", "message"},
+        "runner": {"store_name", "max_steps", "plan_json", "memory", "rules", "history", "step", "observation"},
+        "reply": {"store_name", "plan_json", "total_inr", "reply"}}
 
 
 @pytest.mark.parametrize("name", sorted(VARS))
@@ -41,3 +42,11 @@ def test_planner_examples_are_valid_json():
     assert len(examples) >= 5
     for block in examples:
         assert list(json.loads(block))[0] == "reasoning"
+
+
+def test_reply_examples_are_valid_json_with_a_decision():
+    system = load_prompt("reply").format_messages(store_name="S", plan_json="{}", total_inr="1", reply="r")[0].content
+    examples = [json.loads(b) for b in re.findall(r"```json\n(.*?)```", system, flags=re.S) if '"string"' not in b]
+    decisions = [e["decision_on_total"] for e in examples if "decision_on_total" in e]
+    assert len(decisions) >= 9 and set(decisions) == {"approve", "decline", "undecided"}
+    assert all(list(e)[0] == "reasoning" for e in examples if "decision_on_total" in e)

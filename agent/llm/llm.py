@@ -104,16 +104,13 @@ def _with_marker(message: BaseMessage, marker: Mapping[str, str]) -> BaseMessage
     return message.model_copy(update={"content": blocks})
 
 
-def add_cache_markers(messages: Sequence[BaseMessage], *, rolling: bool,
-                      marker: Mapping[str, str] | None = None) -> list[BaseMessage]:
-    """Breakpoint 1: last system message (caches tools + system). Breakpoint 2 (rolling): newest message."""
+def add_cache_markers(messages: Sequence[BaseMessage], marker: Mapping[str, str] | None = None) -> list[BaseMessage]:
+    """One breakpoint on the last system message: caches tools + system (the user part changes every call)."""
     marker = marker or {"type": "ephemeral"}
     out = list(messages)
     system_idx = [i for i, m in enumerate(out) if isinstance(m, SystemMessage)]
     if system_idx:
         out[system_idx[-1]] = _with_marker(out[system_idx[-1]], marker)
-    if rolling and out and not isinstance(out[-1], SystemMessage):
-        out[-1] = _with_marker(out[-1], marker)
     return out
 
 
@@ -168,14 +165,14 @@ def _usage(message: AIMessage) -> dict[str, int]:
 class _Chain:
     """Primary → fallback on provider errors; the breaker keeps a run on the fallback after repeated failures."""
 
-    def __init__(self, models: Models, role: Role, build: Callable[[Provider, BaseChatModel], Any], rolling_cache: bool):
-        self.models, self.role, self.rolling_cache = models, role, rolling_cache
+    def __init__(self, models: Models, role: Role, build: Callable[[Provider, BaseChatModel], Any]):
+        self.models, self.role = models, role
         self.last_provider: Provider | None = None
         self._runnables = {p: build(p, models.chat_model(p, role)) for p in models.providers()}
 
     def _call(self, provider: Provider, messages: Sequence[BaseMessage], config: Mapping[str, Any] | None) -> Any:
         if provider == "anthropic" and self.models.config.prompt_cache:
-            messages = add_cache_markers(messages, rolling=self.rolling_cache, marker=self.models.config.cache_control)
+            messages = add_cache_markers(messages, marker=self.models.config.cache_control)
         return self._runnables[provider](list(messages), dict(config or {}))
 
     def invoke(self, messages: Sequence[BaseMessage], config: Mapping[str, Any] | None = None) -> Any:
@@ -296,11 +293,11 @@ class Models:
 
     def structured(self, role: Role, schema: type[Schema]) -> _Chain:
         """`.invoke(messages, config) -> schema instance`."""
-        return _Chain(self, role, _structured_builder(schema), rolling_cache=False)
+        return _Chain(self, role, _structured_builder(schema))
 
     def navigator(self, tools: Sequence[Any]) -> _Chain:
         """`.invoke(messages, config) -> AIMessage` with at most one tool call. Pass tools in a fixed order."""
-        return _Chain(self, "navigator", _tools_builder(tools), rolling_cache=True)
+        return _Chain(self, "navigator", _tools_builder(tools))
 
 
 def make_models(run_id: str | None = None, env: Mapping[str, str] | None = None) -> Models:

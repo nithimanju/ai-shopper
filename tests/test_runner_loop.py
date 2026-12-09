@@ -3,13 +3,13 @@
 import threading
 
 import pytest
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.messages import AIMessage
 
 from agent import main
 from agent.llm import llm
 from agent.schemas import RunnerReport, RunRequest
 from agent.settings import Config
-from tests.fakes import RecordingChat, call, plan_json, sign_in_reader, store
+from tests.fakes import RecordingChat, call, plan_json, store
 
 SHOP = "http://fake.store"
 
@@ -24,7 +24,7 @@ def go(message, plan, script, browser=None, config=None):
 
 def test_lookup_searches_and_answers_with_price():
     script = [call("fill", element_id=2, text="salt"), call("click", element_id=3),
-              call("report_answer", answer="A 1 kg pack of salt costs ₹28.",
+              call("report", kind="answered", message="A 1 kg pack of salt costs ₹28.",
                    prices=[{"item": "salt", "pack": "1 kg", "price_inr": 28}])]
     state, report, chat, models = go("price of salt? not buying", plan_json("lookup", [{"name": "salt", "qty": 1}]),
                                      script)
@@ -32,54 +32,36 @@ def test_lookup_searches_and_answers_with_price():
     run = RunRequest.model_validate(state["run"])
     assert run.status == "answered" and run.payment_status == "not_allowed"
     assert [t["node"] for t in state["decision_trail"]] == ["planner", "runner"]
-    # the model saw the search results after its click
-    last_seen = models.chat_model("anthropic", "navigator").calls[-1][-1]
-    assert isinstance(last_seen, ToolMessage) and "Iodised Salt 1 kg ₹28" in str(last_seen.content)
-    assert "cache_control" in str(last_seen.content)  # rolling prompt-cache breakpoint on the newest message
+    # every step is a fresh two-message brief; the last one shows the results page and what the click did
+    calls = models.chat_model("anthropic", "navigator").calls
+    assert {len(c) for c in calls} == {2}
+    brief = str(calls[-1][-1].content)
+    assert "Iodised Salt 1 kg ₹28" in brief and 'button "Search"' in brief and "2. click" in brief
 
 
-def test_buy_reaches_payment_summary():
-    script = [call("goto", path="/?q=onion"), call("click", element_id=4), call("click", element_id=4),
-              call("goto", path="/checkout"), call("report_at_summary")]
-    state, report, chat, _ = go("get 2 kg onions", plan_json("buy", [{"name": "onion", "qty": 2, "uom": "kg"}]), script)
-    assert report.kind == "at_summary"
-    assert RunRequest.model_validate(state["run"]).status == "at_summary"
-    assert "nothing was ordered or paid" in chat.said[0]
-
-
-def test_unavailable_and_needs_signin():
+def test_unavailable_item():
     _, report, chat, _ = go("get basmati", plan_json(), [call("goto", path="/?q=basmati"),
-                                                         call("report_unavailable", items=["basmati rice"])])
+                                                         call("report", kind="unavailable", items=["basmati rice"])])
     assert report.unavailable_items == ["basmati rice"] and "couldn't find basmati rice" in chat.said[0]
 
-    # needs_signin now hands over to the sign-in nodes; with no code from the user the run ends blocked
-    script = [call("goto", path="/?q=salt"), call("click", element_id=4), call("goto", path="/checkout"),
-              call("report_needs_signin")]
-    models = llm.fake_models([plan_json(), sign_in_reader], navigator=script)
-    state = main.run_with("get salt", RecordingChat(otp_replies=[None]), SHOP, config=Config(), models=models,
-                          browser=store(signin_required=True))
-    report = RunnerReport.model_validate(state["runner_report"])
-    assert report.kind == "blocked" and "No one-time code" in report.reasoning
 
-
-def test_lookup_cannot_use_report_at_summary_and_bad_calls_are_corrected():
-    script = [call("report_at_summary"), call("click", element_id=99), call("fill", element_id=2),
-              AIMessage(content="I think I am done"), call("report_answer", answer="Salt costs ₹28.")]
+def test_lookup_cannot_use_purchase_tools_and_bad_calls_are_corrected():
+    script = [call("request", what="approval"), call("click", element_id=99), call("fill", element_id=2),
+              AIMessage(content="I think I am done"), call("report", kind="answered", message="Salt costs ₹28.")]
     state, report, _, models = go("price of salt", plan_json("lookup"), script)
     assert report.kind == "answered"
-    feedback = [m.content for m in state["messages"] if isinstance(m, (ToolMessage, HumanMessage))]
-    assert any("Unknown tool 'report_at_summary'" in f for f in feedback)        # not offered to lookups
-    assert any("No clickable element [99]" in f for f in feedback)                # browser error → observation
-    assert any("Invalid arguments" in f for f in feedback)                        # fill without text
-    assert any("exactly one tool call" in f for f in feedback)                    # plain text reply
+    results = [a["result"] for a in state["actions"]]
+    assert "unknown tool 'request'" in results[0]          # not offered to lookups
+    assert "No clickable element [99]" in results[1]       # browser error recorded, never a crash
+    assert "invalid arguments" in results[2]               # fill without text
+    assert "no tool call" in results[3]                    # plain text reply
 
 
 def test_two_tool_calls_run_only_the_first():
     double = call("goto", path="/cart")
     double.tool_calls.append({**call("goto", path="/").tool_calls[0]})
-    state, report, _, _ = go("price of salt", plan_json("lookup"), [double, call("report_answer", answer="₹28.")])
-    ignored = [m for m in state["messages"] if isinstance(m, ToolMessage) and "only one tool call" in m.content]
-    assert len(ignored) == 1 and report.kind == "answered"
+    state, report, _, _ = go("price of salt", plan_json("lookup"), [double, call("report", kind="answered", message="₹28.")])
+    assert "only the first of several tool calls ran" in state["actions"][0]["result"] and report.kind == "answered"
 
 
 def test_loop_detector_and_step_cap_block():
@@ -104,7 +86,7 @@ def test_tools_run_on_the_graph_node_thread():
         original(path)
 
     browser.goto = recording_goto
-    go("salt", plan_json("lookup"), [call("goto", path="/cart"), call("report_answer", answer="₹28.")], browser=browser)
+    go("salt", plan_json("lookup"), [call("goto", path="/cart"), call("report", kind="answered", message="₹28.")], browser=browser)
     assert seen == [threading.get_ident()]
 
 
@@ -121,5 +103,7 @@ def test_live_runner_drives_fake_store():
     report = RunnerReport.model_validate(state["runner_report"])
     assert report.kind == "answered" and "28" in (report.answer or ""), report
 
-    state = main.run_with("buy 2 kg of onions", RecordingChat(), SHOP, config=config, browser=store())
-    assert RunnerReport.model_validate(state["runner_report"]).kind == "at_summary"
+    chat = RecordingChat(approval_replies=["yes, go ahead"])
+    state = main.run_with("buy 2 kg of onions", chat, SHOP, config=config, browser=store())
+    assert RunnerReport.model_validate(state["runner_report"]).kind == "done", state["runner_report"]
+    assert [a for a, _ in chat.approvals] == [105] and [a for _, a in chat.qrs] == [105]

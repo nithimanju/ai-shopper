@@ -1,9 +1,9 @@
-"""BrowserSession against the real FreshCart in headless Chromium: lifecycle, route guards, screenshots."""
+"""BrowserSession against the real FreshCart in headless Chromium: lifecycle, route guards, QR capture."""
 
 import pytest
 import requests
 
-from agent.browser import BrowserActionError, BrowserSession
+from agent.browser import BrowserActionError, BrowserSession, PlaywrightBrowser
 from agent.settings import Config
 from tests.shop_server import ShopServer
 
@@ -81,14 +81,7 @@ def test_payment_request_is_blocked_until_allowed(shop):
         s.page.click("#pay-button")
         s.page.wait_for_url("**/payment/*")
         assert len(shop.orders()) == 1
-        assert s.screenshot_element("#upi-qr")[:8] == b"\x89PNG\r\n\x1a\n"
-
-
-def test_screenshots_are_png(shop):
-    with BrowserSession(shop.url, config()) as s:
-        s.goto_path("/")
-        assert s.screenshot_page()[:8] == b"\x89PNG\r\n\x1a\n"
-        assert s.screenshot_element("form[action='/']")[:8] == b"\x89PNG\r\n\x1a\n"
+        assert PlaywrightBrowser(s).capture_qr()[:8] == b"\x89PNG\r\n\x1a\n"  # the QR on the scan-to-pay page
 
 
 def test_closes_even_when_the_body_raises(shop):

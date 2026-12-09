@@ -65,6 +65,26 @@ class PlaywrightBrowser:
         except PlaywrightError as error:
             raise BrowserActionError(f"Could not open {path}: {_short(error)}") from error
 
+    def allow_payment(self, allowed: bool) -> None:
+        self.session.allow_payment(allowed)
+
+    def pay_requests(self) -> int:
+        return self.session.pay_requests
+
+    def capture_qr(self) -> bytes:
+        """Largest visible svg/img/canvas of at least 100 px (the QR on a scan-to-pay page)."""
+        try:
+            best, area = None, 0.0
+            for loc in self.session.page.locator("svg, img, canvas").all():
+                box = loc.bounding_box() if loc.is_visible() else None
+                if box and box["width"] >= 100 and box["height"] >= 100 and box["width"] * box["height"] > area:
+                    best, area = loc, box["width"] * box["height"]
+            if best is None:
+                raise BrowserActionError("No payment QR on this page.")
+            return best.screenshot()
+        except (PlaywrightError, PlaywrightTimeout) as error:
+            raise BrowserActionError(f"Could not capture the QR: {_short(error)}") from error
+
     # --- helpers ----------------------------------------------------------------
 
     def _locate(self, element_id: int):

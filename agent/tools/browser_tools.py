@@ -1,13 +1,15 @@
 """Runner tool registry: names, descriptions and argument DTOs — docs/ARCHITECTURE §9.2.
 
-Tools are executed by our own `tool_exec` node (not LangGraph's ToolNode, which runs them off-thread).
+Seven generic tools. Tools are executed by our own `tool_exec` node (not LangGraph's ToolNode, which runs them
+off-thread). `kind` says who runs a tool: the browser, code in tool_exec, the `human` node (pauses the run for the
+user), or a report (ends the run).
 """
 
 from __future__ import annotations
 
 import functools
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel
 
@@ -16,13 +18,14 @@ from agent.schemas.tools import (
     ClickArgs,
     FillArgs,
     GotoArgs,
-    ReportAnswerArgs,
-    ReportAtSummaryArgs,
-    ReportBlockedArgs,
-    ReportNeedsSigninArgs,
-    ReportUnavailableArgs,
+    ReadPlaybookArgs,
+    ReportArgs,
+    ReportBuyArgs,
+    RequestArgs,
     ScrollArgs,
 )
+
+Kind = Literal["browser", "code", "human", "report"]
 
 
 @dataclass(frozen=True)
@@ -30,7 +33,7 @@ class ToolSpec:
     name: str
     description: str
     args: type[BaseModel]
-    report_kind: str | None = None  # set for report tools; the RunnerReport kind they produce
+    kind: Kind = "browser"
 
     def definition(self) -> dict[str, Any]:
         """OpenAI-style function definition; LangChain converts it for Claude and Gemini."""
@@ -41,28 +44,27 @@ class ToolSpec:
 
 ACTIONS = (
     ToolSpec("click", "Click a numbered element from the latest observation.", ClickArgs),
-    ToolSpec("fill", "Type text into a numbered text box from the latest observation.", FillArgs),
+    ToolSpec("fill", "Type into a numbered text box. Use \"{phone}\" / \"{otp}\" for the user's number or code.",
+             FillArgs),
     ToolSpec("scroll", "Scroll the page to reveal more content.", ScrollArgs),
     ToolSpec("goto", "Open a path on this store, e.g. /cart.", GotoArgs),
+    ToolSpec("read_playbook", "Read one section of the store playbook by name.", ReadPlaybookArgs, "code"),
 )
-REPORTS = (
-    ToolSpec("report_answer", "Finish: the lookup or question is answered.", ReportAnswerArgs, "answered"),
-    ToolSpec("report_unavailable", "Finish: an item is not sold here (no substitutes).", ReportUnavailableArgs,
-             "unavailable"),
-    ToolSpec("report_needs_signin", "Finish: the site asks for a phone number, OTP or login.", ReportNeedsSigninArgs,
-             "needs_signin"),
-    ToolSpec("report_blocked", "Finish: an error, CAPTCHA or loop you cannot get past.", ReportBlockedArgs, "blocked"),
-)
-AT_SUMMARY = ToolSpec("report_at_summary", "Finish: the payment summary is shown; do not pay.", ReportAtSummaryArgs,
-                      "at_summary")
-
-SPECS: dict[str, ToolSpec] = {spec.name: spec for spec in (*ACTIONS, *REPORTS, AT_SUMMARY)}
+REQUEST = ToolSpec("request", "Ask the user: the one-time code the site just sent, or approval of the exact total "
+                   "on the payment summary.", RequestArgs, "human")
+REPORT = ToolSpec("report", "Finish: answered, unavailable or blocked.", ReportArgs, "report")
+REPORT_BUY = ToolSpec("report", "Finish: done (order placed; code sends the payment QR), unavailable or blocked.",
+                      ReportBuyArgs, "report")
 
 
 @functools.cache
 def specs_for(intent: Intent) -> tuple[ToolSpec, ...]:
-    """Fixed order per intent (stable prompt-cache prefix). Only purchases may report reaching the payment summary."""
-    return (*ACTIONS, *REPORTS, AT_SUMMARY) if intent == "buy" else (*ACTIONS, *REPORTS)
+    """Fixed order per intent (stable prompt-cache prefix). Only purchases can ask for an OTP or approval."""
+    return (*ACTIONS, REQUEST, REPORT_BUY) if intent == "buy" else (*ACTIONS, REPORT)
+
+
+def spec_named(intent: Intent, name: str) -> ToolSpec | None:
+    return next((s for s in specs_for(intent) if s.name == name), None)
 
 
 @functools.cache

@@ -14,10 +14,13 @@ _ids = itertools.count(1)
 class RecordingChat:
     profile = {"name": "Asha", "phone": "9000000001"}
 
-    def __init__(self, otp_replies=None):
+    def __init__(self, otp_replies=None, approval_replies=None):
         self.said = []
         self.otp_asks = []
+        self.approvals = []  # (amount, summary) per request_approval
+        self.qrs = []  # (png bytes, amount) per send_payment_qr
         self._otp_replies = list(otp_replies or [])
+        self._approval_replies = list(approval_replies or [])
 
     def say(self, text):
         self.said.append(text)
@@ -29,8 +32,12 @@ class RecordingChat:
         reply = self._otp_replies.pop(0) if self._otp_replies else None
         return reply(phone) if callable(reply) else reply
 
-    def request_approval(self, amount_inr, summary): ...
-    def send_payment_qr(self, png_bytes, amount_inr): ...
+    def request_approval(self, amount_inr, summary):
+        self.approvals.append((amount_inr, summary))
+        return self._approval_replies.pop(0) if self._approval_replies else None
+
+    def send_payment_qr(self, png_bytes, amount_inr):
+        self.qrs.append((png_bytes, amount_inr))
 
 
 def plan_json(intent="buy", items=None, questions=None, **extra):
@@ -38,6 +45,11 @@ def plan_json(intent="buy", items=None, questions=None, **extra):
             "items": items if items is not None else [{"name": "onion", "qty": 1, "uom": "kg"}],
             "max_budget_inr": None, "questions": questions or [], "decision_on_total": None}
     return json.dumps({**body, **extra})
+
+
+def reply_json(decision, items=None, **extra):
+    """What the reply classifier returns: the full plan plus the decision on the total."""
+    return plan_json("buy", items, decision_on_total=decision, **extra)
 
 
 def call(name, **args):
@@ -75,17 +87,3 @@ def element_id(text: str, role: str, name_pattern: str, context_pattern: str = "
             return i
     return None
 
-
-def sign_in_reader(messages):
-    """Fake for the sign-in reader model: classifies the page it was shown (test-side heuristics only)."""
-    page = text_of(messages[-1])
-    errors = re.findall(r"^Error: (.+)$", page, re.M)
-    phone = element_id(page, "textbox", "mobile|phone")
-    if phone:
-        kind, box, button = "phone_form", phone, element_id(page, "button", "send|otp|code")
-    elif element_id(page, "textbox", "otp|code"):
-        kind, box, button = "otp_form", element_id(page, "textbox", "otp|code"), element_id(page, "button", "verify|confirm")
-    else:
-        kind, box, button = "signed_in", None, None
-    return json.dumps({"reasoning": f"test reader saw {kind}", "kind": kind, "input_id": box, "submit_id": button,
-                       "error": errors[0] if errors else None})
