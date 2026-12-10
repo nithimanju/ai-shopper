@@ -22,6 +22,12 @@ from agent.utils import tracing  # noqa: E402
 
 log = logging.getLogger(__name__)
 
+# Library noise in run logs: one "HTTP Request: …" line per model call, and langchain-google-genai warning that
+# Gemini's schema format drops `additionalProperties` (harmless: tool_exec still validates arguments with pydantic).
+for _name, _level in (("httpx", logging.WARNING), ("httpx2", logging.WARNING),
+                      ("langchain_google_genai", logging.ERROR)):
+    logging.getLogger(_name).setLevel(_level)
+
 APOLOGY = "Sorry, something went wrong on my side. Nothing was ordered or paid."
 APOLOGY_AFTER_PAYMENT = ("Sorry, something went wrong on my side after the payment was sent. An order may have been "
                          "placed: please check your orders before trying again.")

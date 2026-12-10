@@ -157,8 +157,10 @@ def _execute(spec: Any, args: Any, history: list[dict[str, Any]], run: RunReques
     before = ctx.browser.observe()
     raw = args.model_dump(exclude={"reasoning"})
     label, at = target(spec.name, raw, before), path(before.url)
+    # A loop is the same action that achieved nothing. Repeating an action that keeps changing the page is
+    # progress, e.g. "Add to cart" once per pack for 5 L of milk (seen live, D-45).
     repeats = [a for a in history[-(ctx.config.loop_repeat_limit - 1):]
-               if (a["tool"], a["target"], a["at"]) == (spec.name, label, at)]
+               if (a["tool"], a["target"], a["at"]) == (spec.name, label, at) and _no_progress(a["result"])]
     if len(repeats) == ctx.config.loop_repeat_limit - 1:
         return finish_with(run, "blocked", f"Same action repeated {ctx.config.loop_repeat_limit} times: {spec.name}.")
 
@@ -177,6 +179,10 @@ def _execute(spec: Any, args: Any, history: list[dict[str, Any]], run: RunReques
     if n >= run.request.limits.max_runner_steps:
         return finish_with(run, "blocked", "Step limit reached.", actions=done["actions"])
     return done
+
+
+def _no_progress(result: str) -> bool:
+    return result.startswith(("failed", "skipped")) or result.endswith("no visible change")
 
 
 def _browser_action(name: str, args: dict[str, Any], run: RunRequest, ctx: RunContext,

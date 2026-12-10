@@ -98,3 +98,13 @@ def test_live_runner_drives_the_real_shop(shop):
     chat = RecordingChat()
     state = main.run_with("what does a litre of milk cost? not ordering", chat, shop.url, config=config)
     assert state["runner_report"]["kind"] == "answered" and "68" in (state["runner_report"]["answer"] or "")
+
+
+def test_repeating_an_action_that_makes_progress_is_not_a_loop(shop):
+    """Seen live: 5 L of milk needs 5 clicks on the same Add button; the loop detector must not stop it."""
+    add = lambda m: call("click", element_id=Brief(m).el("button", "Add to cart", "Toned Milk"))  # noqa: E731
+    nav = [call("goto", path="/?q=milk"), *[add] * 5, call("report", kind="blocked", message="stop here")]
+    state, _, report, _, _ = go(shop, plan=plan_json("buy", [{"name": "milk", "qty": 5, "uom": "L"}]), navigator=nav,
+                                config=Config.model_validate({"SHOPPER_MAX_ACTIONS_PER_STEP": "1"}))
+    assert report.reasoning != "Same action repeated 3 times: click."
+    assert "Cart (5)" in results(state)[-1]

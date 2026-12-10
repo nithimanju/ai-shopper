@@ -58,6 +58,7 @@ New entries go at the bottom; superseded entries are never deleted — mark them
 | D-42 | 2026-12-10 | Static guards (#14), golden sets (#15), README + SKIPPED.md (#18), AI usage report (#19) | Human request |
 | D-43 | 2026-12-10 | Queued actions per page (`SHOPPER_MAX_ACTIONS_PER_STEP`), now default 4 for all providers after measurement; page actions declared in the playbook (supersedes the D-34 deferral) | Human decision after AI research, evaluation and measurement |
 | D-44 | 2026-12-10 | Extra scenarios + stability runs (#16); fixes for bare item lists, accepting the supported option, spend-limit fallback, honest crash message | Human request; AI-found fixes from the runs |
+| D-45 | 2026-12-10 | Loop detector counts only repeats that changed nothing (5 × Add for 5 L is progress) | AI-found from the owner's demo run |
 
 ---
 
@@ -536,6 +537,12 @@ Found in the human's live runs of 10 Dec and the AI's walk through the assessmen
 - **Human:** raised the Anthropic limit (*"now i have raised the limit of claude"*).
 - **Result tables:** README, DESIGN §9.
 
+## D-45 · Loop detector vs legitimate repetition — AI-found
+
+- **Human (demo rehearsal):** *"see the last run again when asked for 5ltr of milk"*. The run stopped as blocked after the third "Add to cart" click.
+- **Cause:** the loop detector stopped any action repeated 3 times on the same element and page. Five clicks on the same "Add to cart" for 5 packs is legitimate, and each click visibly made progress (Cart (1) → Cart (2) → Cart (3)). No eval scenario needed more than 2 packs, so this never showed up there.
+- **Fix:** an identical action counts toward the loop limit only if it achieved nothing: no visible change, failed, or skipped. A real-shop test adds 5 packs; the existing test still stops 5 identical no-change steps.
+
 ## Process note (2026-12-10)
 
 - **Human:** *"do not run the full test suite which calls the real llm."* Offline `pytest` stays the default (`-m "not live"`, keys isolated by `tests/conftest.py`). Live tests, evals and the grader run only when the human asks.
@@ -566,3 +573,4 @@ Found in the human's live runs of 10 Dec and the AI's walk through the assessmen
 | M19 | First batching plan cited browser-use's `max_actions_per_step` and abort-on-page-change as current practice; browser-use 1.0 removed it (code cells instead) | Human asked for a brutal check; AI fetched the current docs | Claim withdrawn; design re-based on Stagehand's replay-with-self-heal rule (D-43) |
 | M20 | The crash apology always said "Nothing was ordered or paid", even after a pay request had gone through | A stability run hit a DNS outage right after paying | The apology now depends on the saved payment attempts (D-44) |
 | M21 | Fallback treated only rate limits, 5xx, timeouts, connection and auth errors as outages; a spend-limit 400 crashed the run instead of falling back | A stability run hit the account's spend limit | `is_provider_error` covers permission errors and billing/usage-limit 400s; verified live 12/12 on the fallback (D-44) |
+| M22 | The loop detector treated repeated progress (Add × 5 for 5 L) as a loop | The owner's demo rehearsal | Count only repeats that changed nothing (D-45) |

@@ -340,7 +340,7 @@ Prompt: [agent/prompts/runner.md](../agent/prompts/runner.md). The plan goes in 
 
 ### 9.4 Limits
 
-Runner step cap (`max_runner_steps`, 40), loop detector (same action on same target and URL ×3 → blocked), explicit graph `recursion_limit` (LangGraph's default is effectively unbounded — verified 1,000 steps without error), wall clock `SHOPPER_WALL_CLOCK_S` (480 s, checked by `tool_exec` before every step via `RunContext.out_of_time()`; the grader kills at 10 min), one-time codes `SHOPPER_MAX_OTPS` (3: sign-in, payment, sign-in again after session expiry).
+Runner step cap (`max_runner_steps`, 40), loop detector (the same action on the same target and URL 3 times **with no visible change** → blocked; repeats that keep changing the page, such as Add × packs, are progress), explicit graph `recursion_limit` (LangGraph's default is effectively unbounded — verified 1,000 steps without error), wall clock `SHOPPER_WALL_CLOCK_S` (480 s, checked by `tool_exec` before every step via `RunContext.out_of_time()`; the grader kills at 10 min), one-time codes `SHOPPER_MAX_OTPS` (3: sign-in, payment, sign-in again after session expiry).
 
 ### 9.5 Step brief (D-33)
 
