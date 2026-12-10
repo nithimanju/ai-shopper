@@ -72,7 +72,13 @@ def is_provider_error(error: BaseException) -> bool:
         import anthropic
 
         if isinstance(error, (anthropic.RateLimitError, anthropic.InternalServerError, anthropic.APITimeoutError,
-                              anthropic.APIConnectionError, anthropic.AuthenticationError)):
+                              anthropic.APIConnectionError, anthropic.AuthenticationError,
+                              anthropic.PermissionDeniedError)):
+            return True
+        # Spend limit / empty balance come back as a plain 400 (seen live: "You have reached your specified API
+        # usage limits"); that is "this provider can't answer now", so the fallback must take over (D-44).
+        if isinstance(error, anthropic.BadRequestError) and any(
+                k in str(error).lower() for k in ("usage limit", "credit balance", "billing")):
             return True
     except ImportError:  # pragma: no cover
         pass

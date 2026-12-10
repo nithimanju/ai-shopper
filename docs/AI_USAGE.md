@@ -1,6 +1,6 @@
 # AI usage report
 
-How AI was used to build this, where I (the human owner) disagreed with it, and what it got wrong. Every decision is logged with the exact words in [DECISIONS.md](DECISIONS.md) (D-01 … D-39, mistakes M1 … M18); this page is the summary.
+How AI was used to build this, where I (the human owner) disagreed with it, and what it got wrong. Every decision is logged with the exact words in [DECISIONS.md](DECISIONS.md) (D-01 … D-44, mistakes M1 … M21); how the work was done is in [WORKFLOW.md](WORKFLOW.md); this page is the summary.
 
 ## 1. Tools and models
 
@@ -56,6 +56,9 @@ Outside the repo the AI only created and updated GitHub issues (via `gh`, at my 
 | M18 | Left dead code from replaced designs | My "remove unwanted code" request | Removed, with grep evidence |
 | D-38 | Runner prompt showed tool calls as JSON text; Gemini Flash-Lite copied it and scored 1/12 | My request to run Gemini; AI read the traces | Forced function calls on Gemini, removed text-JSON examples → 12/12 |
 | — | Ran real-model evals without asking | I objected | Offline by default; real runs only on my OK |
+| M19 | Cited browser-use's old multi-action steps as current practice | My "brutal check" request; AI fetched the docs | Design re-based on Stagehand's replay-with-self-heal (D-43) |
+| M20 | The crash message said "nothing was paid" even after a payment went through | Stability run hit a DNS outage right after paying | Message now depends on recorded payment attempts (D-44) |
+| M21 | Fallback didn't treat a spend-limit 400 as an outage | Stability run hit the Anthropic spend limit | Billing/usage-limit errors now fall back to Gemini; verified live 12/12 (D-44) |
 
 Full list with dates: DECISIONS.md → "AI mistakes caught".
 

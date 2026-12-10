@@ -413,6 +413,8 @@ No separate node (D-31; D-30 superseded). The playbook's `login` / `verify` sect
 | Item not sold | "No products match" | `report(unavailable)` → `finish`; no sign-in, no approval | eval `item_not_sold` |
 | Over budget | code compare in the `human` node before asking | `finish` (`over_budget`), no approval asked | extra scenarios |
 
+**Crash message:** if the run fails with an exception, `run()` says the generic apology ("nothing was ordered or paid") only when no pay request got through. Otherwise it says an order may have been placed and asks the user to check before retrying (seen live after a DNS outage that hit right after paying, D-44).
+
 ### 11.1 Crash after yes — what really happens (`agent/graph/resume.py`, D-39)
 
 - `SHOPPER_CHECKPOINTER=sqlite` saves every step to `SHOPPER_CHECKPOINT_DB`; the default stays in-memory (the grader runs each scenario in a fresh process).
@@ -461,7 +463,7 @@ All values below come from `agent/settings.py` (`pydantic-settings`): process en
 | `SHOPPER_PROMPT_CACHE` | `on` | `off` sends no cache markers |
 | `ANTHROPIC_API_KEY`, `GOOGLE_API_KEY` | env only | Missing primary key → `LLMConfigError` at startup; missing fallback key → warning, fallback disabled |
 
-**When the fallback fires** (`is_provider_error`): Anthropic rate limit, 5xx/overloaded, timeout, connection and auth errors; Google `ServerError` and 401/403/408/429; `RefusalError`; `StructuredOutputError` (output still invalid after **one repair retry on the same provider**). It never fires on a model's *answer* or on our own bugs (those raise).
+**When the fallback fires** (`is_provider_error`): Anthropic rate limit, 5xx/overloaded, timeout, connection, auth and permission errors, and a 400 that reports a spend limit, credit balance or billing problem (seen live, D-44); Google `ServerError` and 401/403/408/429; `RefusalError`; `StructuredOutputError` (output still invalid after **one repair retry on the same provider**). It never fires on a model's *answer* or on our own bugs (those raise).
 
 **Sticky per run:** `ProviderBreaker` opens after 2 primary failures in one run; every later call goes straight to the fallback (no provider flip-flop inside a runner conversation).
 
