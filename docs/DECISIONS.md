@@ -56,6 +56,8 @@ New entries go at the bottom; superseded entries are never deleted — mark them
 | D-40 | 2026-12-10 | Runner stays on Sonnet 5.5: Haiku 5.5 as runner was 10/12, then 7/12 | AI-measured, human-requested runs |
 | D-41 | 2026-12-10 | `runner.md` made shop-independent; FreshCart knowledge only in `steps.md` (guarded by a test) | Human request |
 | D-42 | 2026-12-10 | Static guards (#14), golden sets (#15), README + SKIPPED.md (#18), AI usage report (#19) | Human request |
+| D-43 | 2026-12-10 | Queued actions per page (`SHOPPER_MAX_ACTIONS_PER_STEP`), now default 4 for all providers after measurement; page actions declared in the playbook (supersedes the D-34 deferral) | Human decision after AI research, evaluation and measurement |
+| D-44 | 2026-12-10 | Extra scenarios + stability runs (#16); fixes for bare item lists, accepting the supported option, spend-limit fallback, honest crash message | Human request; AI-found fixes from the runs |
 
 ---
 
@@ -367,7 +369,7 @@ How the conversation went:
 - **Decision:** ARCHITECTURE §9.5. State is now `message, run, call, actions, memory, pending, runner_report, final, decision_trail`. "Already approved this cart" is checked with `run.approval.fingerprint`; the price breakdown is said on the first ask of a total only.
 - **Trade-offs accepted:** higher token cost on short runs (to be measured on the first live run); summaries instead of full earlier pages.
 
-## D-34 · Batching several actions per page — **deferred**
+## D-34 · Batching several actions per page — **deferred** · Superseded by D-43
 
 - **Human proposed:** *"runner stacking the next multiple tool calls like: fill otp then click, click 3 times … so in a single runner we can identify and stack the tool calls so less llm call and quick work per page when the page elements are static?"*
 - **AI evaluated:**
@@ -468,6 +470,72 @@ Found in the human's live runs of 10 Dec and the AI's walk through the assessmen
 - **#18:** a new `README.md` (5 commands, measured cost per eval run, configuration table) and `SKIPPED.md`. The starter README moved to `docs/STARTER_README.md`.
 - **#19:** `docs/AI_USAGE.md`, summarising tools, overrides and AI mistakes from this log.
 
+## D-43 · Queued actions per page — built, off by default
+
+- **Human:** *"plan to implement the AI-Shopper-27 detailed plan … as a Senior Agentic Architect and expert in multi-agent workflows and browsers"*, then *"verify brutally against the best in the world approach and research papers"*.
+- **AI research (docs fetched):**
+  - **browser-use 1.0 dropped multi-action steps** (`max_actions_per_step` now "does nothing"); its model writes Python cells instead, the CodeAct pattern. The AI's first plan had cited browser-use 0.x behaviour as current; it withdrew that claim (M19).
+  - **Stagehand** replays recorded actions without a model and, with self-heal, re-infers when a selector no longer resolves.
+  - **From memory:** CodeAct, LLMCompiler, Agent Workflow Memory; and providers train several calls per reply for independent work.
+- **Human:** *"in the steps.md can we define what will be the actions in that page, so model avoids giving tool call of next page."* Added: every page section lists **Actions on this page**, and a `leaves:` tag that code uses to stop a queue after a page-leaving click.
+- **AI evaluation (asked for):**
+  - **Strengths:** worth building but off by default; money safety untouched; the target is re-checked and never guessed; easy to undo.
+  - **Weaknesses:** the research doesn't make this best practice; the models may not cooperate on ordered sequences; the saving is modest (about 4–6 of 15 calls); more branching in the safety-critical node; deterministic macros are the stronger next step.
+- **Human decided:** *"Build now, default off"*.
+- **Decision:** ARCHITECTURE §9.6.
+  - The runner stores up to N calls with target fingerprints.
+  - `tool_exec` runs them in order: it re-finds each target on the live page, stops at errors, payments, `leaves:` clicks, `goto`, URL changes, `request` and `report`, and records skipped calls in history.
+  - `SHOPPER_MAX_ACTIONS_PER_STEP=1` keeps today's behaviour, and the whole suite still passes.
+- **To switch it on:** a live grader run with 4 on Sonnet and Gemini, with the owner's OK. Keep it on only if both stay 12/12 and runner calls per purchase drop by at least 20%; report how often providers actually queued, and how many queued calls were skipped.
+- **Next step recorded:** Stagehand-style recorded macros (sign-in, add N packs) replayed in code with a fallback to the model.
+- **Measured (human: *"run test for both feature on, off for gemini and claude"*), 4 grader runs on the same code:**
+
+  | Run | Pass | Runner calls | Wall time | Cost |
+  |---|---|---|---|---|
+  | Sonnet, queuing off | 12/12 | 131 | 386 s | $0.51 |
+  | Sonnet, queuing on | 12/12 | 100 (−24 %) | 328 s (−15 %) | $0.43 (−16 %) |
+  | Gemini Flash-Lite, off | 12/12 | 132 | 330 s | — |
+  | Gemini Flash-Lite, on | 12/12 | 110 (−17 %) | 372 s (+13 %) | — |
+
+  - **What the models queued** (Phoenix spans): only pairs. Fill + submit 43 times; click + `goto` 10 times. Every queued second action ran; no skips were seen, so neither model queued across pages.
+  - **Against the rule:** Sonnet passes it (−24 % calls). Gemini misses it (−17 % calls, and slower wall time: one run each, so this includes run-to-run variance).
+  - **Human:** *"mostly gemini network latency caused the time to take more, not sure"*. Gemini made fewer calls yet took longer, which points at latency varying between runs, not at queuing. Not confirmed: one run per setting.
+  - **Default stays 1 (off).** `SHOPPER_MAX_ACTIONS_PER_STEP=4` is a tested, measured option for Claude deployments that want about 15–25 % less time and cost.
+  - **Human decided:** *"we can keep 4 and feature on for all"*. The default is now **4** for every provider (AI had suggested Claude only, since Gemini missed the 20 % bar). `eval_results.json` is the Sonnet queuing-on run (12/12), which is the shipped default.
+
+## D-44 · Extra scenarios, stability runs and what they found — human request
+
+- **Human:** *"let build completely this #16 and we will finish it also. And in the document we can add the workflow that we followed for better transparency."* Then: *"finally evaluate the code base against the ask of assessment … so before submission it will be very clear"*.
+- **Built:**
+  - `evals/scenarios_extra.json`: 17 scenarios in our own wording (none copied from the public set). They cover:
+    - combined failures: gateway error + price change, OTP at payment + gateway error, price change + OTP at payment;
+    - session expiry after 20 s and 40 s;
+    - new wordings, including Hindi-English;
+    - budgets met and exceeded;
+    - 👍, "use my other card" then accept, a question then yes;
+    - partial availability. Assumption: if one item isn't sold, the agent reports it and buys nothing rather than buying part of the order.
+  - `docs/WORKFLOW.md`, and a reading guide in the README.
+- **First Claude run of the extra set: 13/17.** The AI found three causes:
+  1. **The owner's local `.env` still had `SHOPPER_MAX_OTPS=2`**, overriding the new default of 3. That failed both OTP-at-payment combinations. The owner fixed `.env`.
+  2. **The reply classifier read "ok, UPI is fine"** (after "use my other card") as unclear. Fix: a rule and an example in `reply.md` that accepting what the store offers is approval. The example uses different words from the scenario.
+  3. **The planner read a bare list** ("two packs of eggs and one curd") **as a lookup**, while "2 packs of eggs please" was read as a buy. Fix: in `planner.md`, a list of items and amounts with no question or price words is an order. "Unsure → lookup" now applies only to messages that ask something, so failure C stays protected. New example with different items.
+  - **Human:** *"I updated .env, apply the fixes and rerun with gemini"*, then *"also rerun the claude extra set after gemini"*.
+- **After the fixes:** extra set 17/17 on Claude and 17/17 on Gemini; public 12/12 on Gemini.
+- **Stability (3 public Claude runs):**
+
+  | Run | Result | Note |
+  |---|---|---|
+  | 1 | 12/12 | Deliverable `eval_results.json` |
+  | 2 | 11/12 | The account hit its **Anthropic spend limit** mid-run |
+  | 3 | 11/12 | A **local DNS outage** right after a successful payment |
+
+  Must-pass scenarios passed in all three runs.
+- **Two bugs those outages exposed, both fixed and tested:**
+  - **The Gemini fallback ignored the spend-limit error.** It arrives as a plain 400, which wasn't treated as "provider can't answer". `is_provider_error` now also accepts permission errors and 400s about usage limits, credit balance or billing. A live re-run with Claude refusing every call passed 12/12 on the fallback.
+  - **The crash message said "Nothing was ordered or paid"** even though the order had been placed. `run()` now reads the last saved step: if a pay request got through, it says an order may exist and asks the user to check. Tested on the real shop for both cases (crash before paying, crash after paying).
+- **Human:** raised the Anthropic limit (*"now i have raised the limit of claude"*).
+- **Result tables:** README, DESIGN §9.
+
 ## Process note (2026-12-10)
 
 - **Human:** *"do not run the full test suite which calls the real llm."* Offline `pytest` stays the default (`-m "not live"`, keys isolated by `tests/conftest.py`). Live tests, evals and the grader run only when the human asks.
@@ -495,3 +563,6 @@ Found in the human's live runs of 10 Dec and the AI's walk through the assessmen
 | M16 | First plan for the playbook design put `interrupt()` inside `tool_exec`, which would repeat the step count and loop detector on resume | Human-requested brutal review | Separate `human` node, interrupt first (D-31) |
 | M17 | Test built three tool calls with `[call(...)] * 3`: one message id, so LangGraph's `add_messages` merged them | Scripted run ended early; debug print of the trail | Build each call separately |
 | M18 | The rolling cache breakpoint, `SummaryFacts`/`PayOutcome`/`RunResult` and session screenshots stayed in the code after the designs that used them were replaced | Human asked to remove unwanted code; grep showed no callers | Removed with their tests (D-33) |
+| M19 | First batching plan cited browser-use's `max_actions_per_step` and abort-on-page-change as current practice; browser-use 1.0 removed it (code cells instead) | Human asked for a brutal check; AI fetched the current docs | Claim withdrawn; design re-based on Stagehand's replay-with-self-heal rule (D-43) |
+| M20 | The crash apology always said "Nothing was ordered or paid", even after a pay request had gone through | A stability run hit a DNS outage right after paying | The apology now depends on the saved payment attempts (D-44) |
+| M21 | Fallback treated only rate limits, 5xx, timeouts, connection and auth errors as outages; a spend-limit 400 crashed the run instead of falling back | A stability run hit the account's spend limit | `is_provider_error` covers permission errors and billing/usage-limit 400s; verified live 12/12 on the fallback (D-44) |

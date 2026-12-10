@@ -1,6 +1,6 @@
 # Design note — One approval, one run
 
-**Result:** 12/12 public scenarios pass (`eval_results.json`, Claude), including all four must-pass — and 12/12 with Gemini 3.1 Flash-Lite as the only model (`eval_results_gemini.json`). 168 offline tests run the agent on the real FreshCart in Chromium with scripted models.
+**Result:** public set 12/12 on Claude and on Gemini 3.1 Flash-Lite; 17 extra scenarios (combined failures, session expiry, new wordings): 17/17 on both; must-pass passed in every run (table in §9). 190+ offline tests run the agent on the real FreshCart in Chromium with scripted models.
 **Stack:** Python 3.11, LangGraph 1.2 (graph, interrupts, checkpoints), LangChain (Claude primary, Gemini fallback), Playwright (sync Chromium), pydantic, Arize Phoenix for local traces.
 **Deeper reading:** [ARCHITECTURE.md](ARCHITECTURE.md) (current design) · [DECISIONS.md](DECISIONS.md) (every choice, who made it, what the AI got wrong).
 
@@ -125,5 +125,26 @@ Also logged per run (Phoenix trace + `runs/<run_id>/llm.jsonl`): model calls, to
 - **One runner + playbook, not a node per page.** Earlier designs had separate sign-in, approval and payment nodes (~10). A single perception→action loop with a per-site playbook (`agent/prompts/steps.md`, sections picked by code per page and intent) is simpler and is how current browser agents work; the money gates stayed in code. (D-31)
 - **Fresh step brief, not a growing chat.** Constant prompt size and an always-visible approval outcome, at the cost of lower prompt-cache reuse on short runs (~15 model calls per purchase today). (D-33)
 - **No Browser Use / Stagehand.** They would own the loop; here code must own payment. (D-03)
-- **Deferred:** several actions per page to cut model calls (#34); repeated eval runs and extra hidden-set-style scenarios (#15, #16). See SKIPPED.md.
+- **Queued actions per page, on by default** (`SHOPPER_MAX_ACTIONS_PER_STEP=4`, D-43): each queued action is re-checked against the live page and the queue stops at page changes, pauses and payments. Measured on the 12 scenarios: Sonnet −24 % runner calls, −15 % time, −16 % cost, still 12/12; Gemini −17 % calls, still 12/12. The stronger next step is Stagehand-style recorded macros (sign-in, add N packs) replayed in code with a fallback to the model.
+- **Deferred:** repeated eval runs and extra hidden-set-style scenarios (#15, #16). See SKIPPED.md.
 - **Known limits:** the playbook and summary parser are written for FreshCart (another shop needs its own `steps.md`); summary parsing is text-based and fails closed (no parse → no ask, no pay); the runner needs reliable function calling: `gemini-3.1-flash-lite` first wrote tool calls as text (1/12); after forcing function calls on Gemini and removing text-JSON examples from the prompt it also passes **12/12** (`eval_results_gemini.json`, D-38).
+
+## 9. Results
+
+| Run (final code) | Pass | Must-pass | Mean time / scenario | Model calls | Cost (Claude) |
+|---|---|---|---|---|---|
+| Public 12, Claude, run 1 ([eval_results.json](../eval_results.json)) | **12/12** | 4/4 | 33 s | 124 | $0.42 |
+| Public 12, Claude, run 2 | 11/12¹ | 4/4 | 33 s | 121 | $0.40 |
+| Public 12, Claude, run 3 | 11/12² | 4/4 | 50 s | 122 | $0.41 |
+| Public 12, Gemini 3.1 Flash-Lite only | **12/12** | 4/4 | 47 s | 133 | — |
+| Public 12, Claude primary while Claude refused every call → Gemini fallback³ | **12/12** | 4/4 | 37 s | 129 (96 fell back) | $0.12 |
+| Extra 17 ([evals/scenarios_extra.json](../evals/scenarios_extra.json)), Claude ([extra_results.json](../extra_results.json)) | **17/17** | 3/3 | 35 s | 205 | $0.73 |
+| Extra 17, Gemini 3.1 Flash-Lite only | **17/17** | 3/3 | 45 s | 223 | — |
+
+¹ The account's Anthropic spend limit was reached mid-run (`400 … usage limits`). That exposed a bug, now fixed: the Gemini fallback didn't treat it as an outage.
+² A local DNS outage after the payment went through; both providers were unreachable. The order was placed correctly, but the crash message said "nothing was paid". Also fixed: the message now says an order may exist.
+³ Proves the fix for ¹ live: with Claude refusing, the run completed on Gemini (the limit was raised mid-run, so the last calls went back to Claude).
+
+The extra set covers combined failures (gateway error + price change, OTP at payment + gateway error, price change + OTP at payment), session expiry after 20 s and 40 s, new wordings (including Hindi-English), budgets met and exceeded, 👍, "use my other card" then accept, a question then yes, and partial availability. Before two prompt fixes (D-44) Claude scored 13/17 on it.
+
+**Fallback rate in normal operation: 0 %** (no fallback calls in the Claude runs that weren't hit by an outage). Run 3 had 1 fallback call during the DNS outage.

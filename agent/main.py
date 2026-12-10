@@ -23,6 +23,8 @@ from agent.utils import tracing  # noqa: E402
 log = logging.getLogger(__name__)
 
 APOLOGY = "Sorry, something went wrong on my side. Nothing was ordered or paid."
+APOLOGY_AFTER_PAYMENT = ("Sorry, something went wrong on my side after the payment was sent. An order may have been "
+                         "placed: please check your orders before trying again.")
 
 
 def run(message, chat, shop_url):
@@ -38,6 +40,7 @@ def run_with(message: str, chat: Any, shop_url: str, *, config: Config | None = 
     thread_id = thread_id_for(idempotency_key(str(chat.profile["phone"]), shop_url, message or ""))
     trace_settings = tracing.settings_from_config(config)
     graph_config = graph_run_config(config, run_id=run_id, thread_id=thread_id)
+    apology = APOLOGY
     try:
         # one Chromium context for the whole run (failure A); saved steps when SHOPPER_CHECKPOINTER=sqlite (§11.1)
         with BrowserSession(shop_url, config) as session, open_checkpointer(config) as saver:
@@ -46,21 +49,34 @@ def run_with(message: str, chat: Any, shop_url: str, *, config: Config | None = 
             with tracing.session(trace_settings, thread_id, message or "") as record_run:
                 graph = build_graph(saver)
                 start, graph_config = first_input(graph, graph_config, message or "", run_id)
-                state = graph.invoke(start, graph_config, context=ctx)
-                while "__interrupt__" in state:  # the graph paused for the user (docs/ARCHITECTURE §8.1)
-                    state = graph.invoke(Command(resume=_answer(state["__interrupt__"][0].value, chat, ctx)),
-                                         graph_config, context=ctx)
+                try:
+                    state = graph.invoke(start, graph_config, context=ctx)
+                    while "__interrupt__" in state:  # the graph paused for the user (docs/ARCHITECTURE §8.1)
+                        state = graph.invoke(Command(resume=_answer(state["__interrupt__"][0].value, chat, ctx)),
+                                             graph_config, context=ctx)
+                except Exception:
+                    apology = APOLOGY_AFTER_PAYMENT if _payment_sent(graph, graph_config) else APOLOGY
+                    raise
                 record_run(**_run_summary(state))
         chat.say(state.get("final") or APOLOGY)
         return state
     except Exception:
-        chat.say(APOLOGY)
+        chat.say(apology)  # never claim "nothing was paid" once a pay request went through (D-44)
         raise
     finally:
         url = tracing.trace_url(graph_config)
         if url:
             log.info("Trace: %s", url)
         tracing.flush()
+
+
+def _payment_sent(graph: Any, graph_config: dict[str, Any]) -> bool:
+    """From the last saved step: did any pay request get through the guard (not refused by an error page)?"""
+    try:
+        attempts = graph.get_state(graph_config).values["run"]["payment"]["attempts"]
+    except Exception:  # nothing saved yet, or the state can't be read: assume nothing was paid
+        return False
+    return any(not a.get("refused") for a in attempts)
 
 
 def _answer(ask: dict[str, Any], chat: Any, ctx: RunContext) -> dict[str, Any]:

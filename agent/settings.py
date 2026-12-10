@@ -70,6 +70,8 @@ class Config(BaseModel):
 
     # --- Run limits (RunRequest.request.limits)
     max_runner_steps: int = Field(40, ge=1, validation_alias=_env("SHOPPER_MAX_RUNNER_STEPS"))
+    # Actions the runner may queue for one page in one reply (D-43); 1 = one model call per action
+    max_actions_per_step: int = Field(4, ge=1, le=6, validation_alias=_env("SHOPPER_MAX_ACTIONS_PER_STEP"))
     max_otps: int = Field(3, ge=1, validation_alias=_env("SHOPPER_MAX_OTPS"))  # sign-in + payment + re-sign-in
     max_pay_attempts: int = Field(4, ge=1, validation_alias=_env("SHOPPER_MAX_PAY_ATTEMPTS"))
     max_plan_changes: int = Field(2, ge=0, validation_alias=_env("SHOPPER_MAX_PLAN_CHANGES"))

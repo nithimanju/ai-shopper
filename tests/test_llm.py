@@ -254,3 +254,13 @@ def test_live_models_and_prompt_cache(primary):
         assert isinstance(update, PlanUpdate) and update.reasoning
     if primary == "anthropic":
         assert models.logger.records[-1]["cache_read_tokens"] > 0, "second call should read the cached system prompt"
+
+
+def test_spend_limit_and_billing_errors_trigger_the_fallback():
+    request = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+    limit = anthropic.BadRequestError("You have reached your specified API usage limits.",
+                                      response=httpx2.Response(400, request=request), body=None)
+    plain = anthropic.BadRequestError("messages: field required", response=httpx2.Response(400, request=request),
+                                      body=None)
+    assert llm.is_provider_error(limit)            # provider can't answer now -> Gemini takes over
+    assert not llm.is_provider_error(plain)        # our own bad request must surface, not be hidden by a fallback

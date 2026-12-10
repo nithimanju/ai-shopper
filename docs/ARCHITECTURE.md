@@ -201,7 +201,8 @@ The payment summary is read by code (`agent/domain/checkout.py`), never by a mod
 class RunState(TypedDict, total=False):
     message: str                       # the user's first message
     run: dict                          # RunRequest.model_dump() — the single source of truth
-    call: dict | None                  # the runner's latest tool call {name, args, extra}
+    calls: list[dict]                  # the runner's queued calls for this page {name, args, target} (§9.6)
+    dropped: int                       # calls beyond SHOPPER_MAX_ACTIONS_PER_STEP
     actions: Annotated[list[dict], operator.add]   # ActionRecord per step (bounded by the step cap)
     memory: Annotated[list[dict], operator.add]    # MemoryItem per user answer (never an OTP)
     pending: dict | None               # {"what": "otp" | "approval"} waiting for the human node
@@ -363,6 +364,32 @@ USER    <plan>      intent, items, budgets, questions
 
 ---
 
+### 9.6 Queued actions per page (D-43)
+
+`SHOPPER_MAX_ACTIONS_PER_STEP` (default **4**; `1` = one call per action) lets the runner return up to N function calls for the page in `<page>`, e.g. type into the search box and press Search, or add an item once per pack. With 1 the extra calls are dropped and noted in history, as before.
+
+- **Each playbook page lists its actions.** `steps.md` sections end with *Actions on this page* and carry a `leaves:` tag (element names that take you to another page). The runner prompt stays shop-independent: "queue only actions the playbook lists for this page; an action that leaves the page, `request` and `report` must be last".
+- **`tool_exec` runs the queue in order** (one graph step, one span per action with `shopper.queue = "k of n"`). Before every action after the first it re-reads the page and finds the target again by its fingerprint (role, name, context), captured by the runner from the page the model saw. It must match exactly once, and then the element's *current* id is used: FreshCart reloads the page on Add. Otherwise the rest is skipped, never guessed (the same rule as Stagehand's self-heal fallback).
+- **The queue stops after:**
+  - an error or failure;
+  - a pay request (the pay guard still checks the live summary per click);
+  - a click on a `leaves:` element, or a `goto`;
+  - a URL change;
+  - `request` (the run pauses) or `report` (the run ends).
+
+  Skipped calls are recorded (`skipped: the page changes after "Checkout"`, `skipped: waiting for the user`), so the next brief shows exactly what ran. Each action counts against the step cap and the loop detector.
+- **Claude:** `parallel_tool_calls` follows the setting; the calls are run in order, never concurrently. **Gemini:** forced function calling already allows several.
+- **Tested offline on the real shop** (`tests/test_batch.py`):
+  - search box and button run from one reply;
+  - Add ×2 is re-found across the reload;
+  - a next-page action is skipped;
+  - `request` ends the queue, and Pay happens once after the answer;
+  - a payment ends the queue;
+  - the step cap counts every action;
+  - the default 1 keeps the old behaviour;
+  - the target check never guesses.
+- **Measured** (4 grader runs, D-43): 12/12 on and off for Sonnet and Gemini Flash-Lite; Sonnet −24 % runner calls, −15 % time, −16 % cost; Gemini −17 % calls. Models queued only same-page pairs (fill + submit, click + goto); no skips.
+
 ## 10. Sign-in
 
 No separate node (D-31; D-30 superseded). The playbook's `login` / `verify` sections tell the runner: `fill` the number box with `{phone}`, click Send OTP, `request(otp)`, `fill` the code box with `{otp}`, Verify. The same steps cover an OTP asked at payment time.
@@ -385,6 +412,8 @@ No separate node (D-31; D-30 superseded). The playbook's `login` / `verify` sect
 | Session expires | redirect to login | playbook login steps, then Pay without re-ask if amount + fingerprint unchanged | extra scenarios |
 | Item not sold | "No products match" | `report(unavailable)` → `finish`; no sign-in, no approval | eval `item_not_sold` |
 | Over budget | code compare in the `human` node before asking | `finish` (`over_budget`), no approval asked | extra scenarios |
+
+**Crash message:** if the run fails with an exception, `run()` says the generic apology ("nothing was ordered or paid") only when no pay request got through. Otherwise it says an order may have been placed and asks the user to check before retrying (seen live after a DNS outage that hit right after paying, D-44).
 
 ### 11.1 Crash after yes — what really happens (`agent/graph/resume.py`, D-39)
 
@@ -434,7 +463,7 @@ All values below come from `agent/settings.py` (`pydantic-settings`): process en
 | `SHOPPER_PROMPT_CACHE` | `on` | `off` sends no cache markers |
 | `ANTHROPIC_API_KEY`, `GOOGLE_API_KEY` | env only | Missing primary key → `LLMConfigError` at startup; missing fallback key → warning, fallback disabled |
 
-**When the fallback fires** (`is_provider_error`): Anthropic rate limit, 5xx/overloaded, timeout, connection and auth errors; Google `ServerError` and 401/403/408/429; `RefusalError`; `StructuredOutputError` (output still invalid after **one repair retry on the same provider**). It never fires on a model's *answer* or on our own bugs (those raise).
+**When the fallback fires** (`is_provider_error`): Anthropic rate limit, 5xx/overloaded, timeout, connection, auth and permission errors, and a 400 that reports a spend limit, credit balance or billing problem (seen live, D-44); Google `ServerError` and 401/403/408/429; `RefusalError`; `StructuredOutputError` (output still invalid after **one repair retry on the same provider**). It never fires on a model's *answer* or on our own bugs (those raise).
 
 **Sticky per run:** `ProviderBreaker` opens after 2 primary failures in one run; every later call goes straight to the fallback (no provider flip-flop inside a runner conversation).
 

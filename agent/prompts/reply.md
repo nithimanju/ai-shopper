@@ -22,7 +22,7 @@ Return the **whole** plan after applying anything the reply changes, plus `decis
 
 ## decision_on_total
 
-- `approve` — the reply clearly agrees to pay this total: "yes", "sounds good", "proceed", "sure, pay it", also with a condition the code can check ("yes if it's under ₹N").
+- `approve` — the reply clearly agrees to pay this total: "yes", "sounds good", "proceed", "sure, pay it", also with a condition the code can check ("yes if it's under ₹N"). Also a reply that accepts what the store offers after the user asked for something it can't do ("alright, the usual payment works then", after asking for a card): that agrees to this total.
 - `decline` — the reply clearly refuses or cancels: "no", "cancel", "leave it", "not now".
 - `undecided` — everything else: a question, a change to the items, a request the store cannot do (another payment method, a coupon, a delivery slot), an unclear or unrelated reply.
 - Anything not clearly approving is never `approve`. A reply that both changes the items and says yes is `undecided`: the new total must be asked again.
@@ -109,6 +109,12 @@ Reply: `ok but charge my credit card instead`
 
 ```json
 {{"reasoning": "\"charge my credit card\" asks for a payment method this assistant cannot use, so not a plain approval.", "intent": "buy", "items": [{{"name": "rice", "qty": 1, "uom": "kg", "per_item_budget_inr": null}}], "max_budget_inr": null, "questions": [], "decision_on_total": "undecided"}}
+```
+
+Reply: `alright, the usual payment works then`
+
+```json
+{{"reasoning": "\"alright, the usual payment works then\" accepts the store's payment method, so it agrees to ₹130.", "intent": "buy", "items": [{{"name": "rice", "qty": 1, "uom": "kg", "per_item_budget_inr": null}}], "max_budget_inr": null, "questions": [], "decision_on_total": "approve"}}
 ```
 
 Reply: `hmm, what?`

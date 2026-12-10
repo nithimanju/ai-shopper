@@ -28,6 +28,7 @@ def build_brief(run: RunRequest, page: Observation, actions: list[ActionRecord],
     return load_prompt("runner").format_messages(
         store_name=run.request.store.name,
         max_steps=run.request.limits.max_runner_steps,
+        max_actions=config.max_actions_per_step,
         plan_json=wrap_safe(json.dumps(run.plan.model_dump(mode="json"), sort_keys=True), max_chars=cap),
         memory=wrap_safe("\n".join(f"- {m.text}" for m in memory) or "(nothing yet)", max_chars=cap),
         rules=rules_for(page, run.plan.intent),

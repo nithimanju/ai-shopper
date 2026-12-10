@@ -90,3 +90,24 @@ def test_a_finished_run_is_not_resumed(shop, tmp_path):
 
 def test_memory_checkpointer_is_the_default():
     assert Config().checkpointer == "memory"  # the grader runs each scenario in a fresh process
+
+
+def test_a_crash_after_paying_never_says_nothing_was_paid(shop):
+    """Seen live (network outage after Pay): the apology must not claim "nothing was ordered or paid"."""
+    shop.reset()
+    chat = RecordingChat(otp_replies=[shop.latest_otp] * 3, approval_replies=["yes"])
+    models = llm.fake_models([plan_json("buy", MILK), reply_json("approve", MILK)],
+                             navigator=[crash_when(lambda b: b.path.startswith("/payment/"))] * 40)
+    with pytest.raises(Crash):
+        main.run_with(MESSAGE, chat, shop.url, config=Config(), models=models)
+    assert len(shop.orders()) == 1 and chat.said[-1] == main.APOLOGY_AFTER_PAYMENT
+
+
+def test_a_crash_before_paying_still_says_nothing_was_paid(shop):
+    shop.reset()
+    chat = RecordingChat(otp_replies=[shop.latest_otp] * 3, approval_replies=["yes"])
+    models = llm.fake_models([plan_json("buy", MILK), reply_json("approve", MILK)],
+                             navigator=[crash_when(lambda b: b.approved)] * 40)
+    with pytest.raises(Crash):
+        main.run_with(MESSAGE, chat, shop.url, config=Config(), models=models)
+    assert shop.orders() == [] and chat.said[-1] == main.APOLOGY

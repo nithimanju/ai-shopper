@@ -72,7 +72,13 @@ def is_provider_error(error: BaseException) -> bool:
         import anthropic
 
         if isinstance(error, (anthropic.RateLimitError, anthropic.InternalServerError, anthropic.APITimeoutError,
-                              anthropic.APIConnectionError, anthropic.AuthenticationError)):
+                              anthropic.APIConnectionError, anthropic.AuthenticationError,
+                              anthropic.PermissionDeniedError)):
+            return True
+        # Spend limit / empty balance come back as a plain 400 (seen live: "You have reached your specified API
+        # usage limits"); that is "this provider can't answer now", so the fallback must take over (D-44).
+        if isinstance(error, anthropic.BadRequestError) and any(
+                k in str(error).lower() for k in ("usage limit", "credit balance", "billing")):
             return True
     except ImportError:  # pragma: no cover
         pass
@@ -247,10 +253,10 @@ def _structured_builder(schema: type[Schema]) -> Callable[[Provider, BaseChatMod
     return build
 
 
-def _tools_builder(tools: Sequence[Any]) -> Callable[[Provider, BaseChatModel], Any]:
+def _tools_builder(tools: Sequence[Any], many: bool = False) -> Callable[[Provider, BaseChatModel], Any]:
     def build(provider: Provider, model: BaseChatModel):
         if provider == "anthropic":
-            bound = model.bind_tools(list(tools), parallel_tool_calls=False)
+            bound = model.bind_tools(list(tools), parallel_tool_calls=many)  # several calls = a queue (D-43)
         elif provider == "google":
             # Gemini otherwise may write the call as JSON text (seen with flash-lite); force a function call.
             # Not on Claude: forced tool_choice is rejected with thinking on Claude 5.5 models (D-24).
@@ -300,8 +306,8 @@ class Models:
         return _Chain(self, role, _structured_builder(schema))
 
     def navigator(self, tools: Sequence[Any]) -> _Chain:
-        """`.invoke(messages, config) -> AIMessage` with at most one tool call. Pass tools in a fixed order."""
-        return _Chain(self, "navigator", _tools_builder(tools))
+        """`.invoke(messages, config) -> AIMessage` with up to `max_actions_per_step` tool calls. Fixed tool order."""
+        return _Chain(self, "navigator", _tools_builder(tools, many=self.config.max_actions_per_step > 1))
 
 
 # ---------------------------------------------------------------------------

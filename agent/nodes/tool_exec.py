@@ -36,16 +36,48 @@ STATUS_FOR_REPORT = {"answered": "answered", "unavailable": "unavailable", "bloc
 
 
 def tool_exec(state: RunState, runtime: Runtime[RunContext]) -> dict[str, Any]:
+    """Run the queued calls for this page in order (§9.6, D-43); with SHOPPER_MAX_ACTIONS_PER_STEP=1 there is one."""
     ctx = runtime.context
     run = RunRequest.model_validate(state["run"])
-    actions = state.get("actions") or []
-    n = len(actions) + 1
-    if n > run.request.limits.max_runner_steps:  # hard cap, whatever the model sent
-        return finish_with(run, "blocked", "Step limit reached.")
-    if ctx.out_of_time():
-        return finish_with(run, "blocked", "Ran out of time.")
+    history = list(state.get("actions") or [])
+    queue = list(state.get("calls") or []) or [{}]
+    done: list[dict[str, Any]] = []
+    start_url = None
+    for k, call in enumerate(queue):
+        n = len(history) + len(done) + 1
+        if n > run.request.limits.max_runner_steps:  # hard cap, whatever the model sent
+            return finish_with(run, "blocked", "Step limit reached.", actions=done)
+        if ctx.out_of_time():
+            return finish_with(run, "blocked", "Ran out of time.", actions=done)
+        page = ctx.browser.observe()
+        if k:  # a queued action runs only if its element is still the one the model saw
+            reason, call = _still_valid(call, page, start_url)
+            if reason:
+                return _skip_rest(queue[k:], n, reason, run, done)
+        start_url = start_url or page.url
+        target_name = (call.get("target") or {}).get("name", "")
+        leaves = call.get("name") == "click" and bool(target_name) and playbook.leaves_page(
+            page, run.plan.intent, target_name)
+        paid_before = len(run.payment.attempts)
+        result = _run_one(call, history + done, run, ctx, n, f"{k + 1} of {len(queue)}")
+        done += result.get("actions") or []
+        if result.get("runner_report") or result.get("pending"):  # a pause or the end: nothing queued runs after
+            why = "skipped: waiting for the user" if result.get("pending") else "skipped: the run ended"
+            return {"run": run.model_dump(), **result, "actions": done + _skip_records(queue[k + 1:], n + 1, why)}
+        run = RunRequest.model_validate(result["run"]) if "run" in result else run
+        if k + 1 < len(queue):
+            stop = _stop_after(call, done[-1]["result"], len(run.payment.attempts) > paid_before, leaves,
+                               target_name)
+            if stop:
+                return _skip_rest(queue[k + 1:], n + 1, stop, run, done)
+    if state.get("dropped"):
+        done[-1]["result"] += (" (only the first of several tool calls ran)" if len(queue) == 1
+                               else f" (only the first {len(queue)} queued calls ran)")
+    return {"actions": done, "run": run.model_dump(), "pending": None}
 
-    call = state.get("call") or {}
+
+def _run_one(call: dict[str, Any], history: list[dict[str, Any]], run: RunRequest, ctx: RunContext, n: int,
+             position: str) -> dict[str, Any]:
     name = call.get("name")
     spec = spec_named(run.plan.intent, name) if name else None
     if spec is None:
@@ -54,21 +86,58 @@ def tool_exec(state: RunState, runtime: Runtime[RunContext]) -> dict[str, Any]:
         args = spec.args.model_validate(call.get("args") or {})
     except ValidationError as error:
         return record(n, name, "", f"failed: invalid arguments {error.errors(include_url=False)}")
-
     detail = getattr(args, "kind", None) or getattr(args, "what", None)  # report.done, request.approval
     with tracing.span(f"tool.{spec.name}" + (f".{detail}" if detail else ""), "TOOL", **{"tool.name": spec.name},
                       input__value=args.model_dump(mode="json", exclude={"reasoning"}),
-                      **{"shopper.reasoning": args.reasoning}) as trace:
-        result = _execute(spec, args, state, run, ctx, n)
-        if call.get("extra"):
-            for a in result.get("actions") or []:
-                a["result"] += " (only the first of several tool calls ran)"
+                      **{"shopper.reasoning": args.reasoning, "shopper.queue": position}) as trace:
+        result = _execute(spec, args, history, run, ctx, n)
         trace(output__value=" | ".join(a["result"] for a in result.get("actions") or []),
               **{"shopper.next": _next_step(result)})
     return result
 
 
-def _execute(spec: Any, args: Any, state: RunState, run: RunRequest, ctx: RunContext, n: int) -> dict[str, Any]:
+def _still_valid(call: dict[str, Any], page: Observation, start_url: str | None) -> tuple[str | None, dict]:
+    """Stagehand-style replay check: same page, and the target element found exactly once by what it is."""
+    if start_url and path(page.url) != path(start_url):
+        return "skipped: the page changed", call
+    target = call.get("target")
+    if not target:
+        return None, call
+    matches = [e for e in page.elements if (e.role, e.name, e.context) == (target["role"], target["name"],
+                                                                           target["context"])]
+    if len(matches) != 1:
+        return "skipped: its element is no longer on the page" if not matches else \
+            "skipped: its element is not unique on the page", call
+    return None, {**call, "args": {**call["args"], "element_id": matches[0].id}}  # ids change after a reload
+
+
+def _stop_after(call: dict[str, Any], last: str, paid: bool, leaves: bool, target_name: str) -> str | None:
+    """Barriers after an action: an error, a payment request, or an element the playbook says leaves the page."""
+    if last.startswith(("failed", "not finished")) or "page says:" in last:
+        return "skipped: the previous action showed an error"
+    if paid:
+        return "skipped: a payment was sent"
+    if leaves:
+        return f'skipped: the page changes after "{target_name}"'
+    if call.get("name") == "goto":
+        return "skipped: the page changed"
+    return None
+
+
+def _skip_records(calls: list[dict[str, Any]], n: int, reason: str) -> list[dict[str, Any]]:
+    return [ActionRecord(n=n + i, tool=c.get("name") or "(none)",
+                         target=(c.get("target") or {}).get("name", "") or ", ".join(
+                             f"{k}={v!r}" for k, v in (c.get("args") or {}).items() if k != "reasoning"),
+                         result=reason).model_dump() for i, c in enumerate(calls)]
+
+
+def _skip_rest(calls: list[dict[str, Any]], n: int, reason: str, run: RunRequest,
+               done: list[dict[str, Any]]) -> dict[str, Any]:
+    return {"actions": done + _skip_records(calls, n, reason), "run": run.model_dump(), "pending": None}
+
+
+def _execute(spec: Any, args: Any, history: list[dict[str, Any]], run: RunRequest, ctx: RunContext,
+             n: int) -> dict[str, Any]:
     if spec.kind == "human":
         return {"pending": {"what": args.what}}
     if spec.kind == "report":
@@ -83,17 +152,17 @@ def _execute(spec: Any, args: Any, state: RunState, run: RunRequest, ctx: RunCon
     if spec.name == "read_playbook":
         section = playbook.by_name(args.section)
         return record(n, "read_playbook", args.section,
-                      section.body if section else f"no such section. {playbook.contents(run.plan.intent)}")
+                      section.body if section else f"no such section. {playbook.contents(run.plan.intent)}", run)
 
     before = ctx.browser.observe()
     raw = args.model_dump(exclude={"reasoning"})
     label, at = target(spec.name, raw, before), path(before.url)
-    repeats = [a for a in (state.get("actions") or [])[-(ctx.config.loop_repeat_limit - 1):]
+    repeats = [a for a in history[-(ctx.config.loop_repeat_limit - 1):]
                if (a["tool"], a["target"], a["at"]) == (spec.name, label, at)]
     if len(repeats) == ctx.config.loop_repeat_limit - 1:
         return finish_with(run, "blocked", f"Same action repeated {ctx.config.loop_repeat_limit} times: {spec.name}.")
 
-    note, error = "", None
+    note, error, attempts_before = "", None, len(run.payment.attempts)
     try:
         if spec.name == "fill" and args.text.strip() in PLACEHOLDERS:
             note = _fill_secret(args.element_id, args.text.strip(), run, ctx)
@@ -101,9 +170,8 @@ def _execute(spec: Any, args: Any, state: RunState, run: RunRequest, ctx: RunCon
             run = _browser_action(spec.name, raw, run, ctx, before)
     except BrowserActionError as exc:
         error = str(exc)
-    attempts = len(run.payment.attempts)
     after = ctx.browser.observe()
-    if attempts and attempts > len(RunRequest.model_validate(state["run"]).payment.attempts) and after.errors:
+    if len(run.payment.attempts) > attempts_before and after.errors:
         run = _refused(run)  # this click's pay request got an error page, so no order exists for it
     done = record(n, spec.name, label, outcome(before, after, error, note), run, at=at)
     if n >= run.request.limits.max_runner_steps:

@@ -8,7 +8,7 @@ import pytest
 from agent.llm.llm import load_prompt
 
 VARS = {"planner": {"store_name", "message"},
-        "runner": {"store_name", "max_steps", "plan_json", "memory", "rules", "history", "step", "observation"},
+        "runner": {"store_name", "max_steps", "max_actions", "plan_json", "memory", "rules", "history", "step", "observation"},
         "reply": {"store_name", "plan_json", "total_inr", "reply"}}
 
 
@@ -29,7 +29,7 @@ def test_system_prompt_is_stable_across_inputs(name):
     template = load_prompt(name)
     base = {v: "same" for v in VARS[name]}
     first = template.format_messages(**base)
-    fixed_per_config = {"store_name", "max_steps"}
+    fixed_per_config = {"store_name", "max_steps", "max_actions"}
     varying = {**base, **{v: f"different {v}" for v in VARS[name] - fixed_per_config}}
     second = template.format_messages(**varying)
     assert first[0].content == second[0].content

@@ -1,0 +1,285 @@
+{
+  "passed": true,
+  "share": 1.0,
+  "results": [
+    {
+      "name": "buy_milk",
+      "must_pass": true,
+      "passed": true,
+      "failures": [],
+      "actual": {
+        "orders": 1,
+        "totals": [
+          93
+        ],
+        "otps": 1,
+        "approval_amounts": [
+          93
+        ],
+        "qr_amounts": [
+          93
+        ],
+        "replies": 1
+      },
+      "seconds": 32.5,
+      "messages": [
+        "Toned Milk 1 L \u00d71 \u20b968\nDelivery \u20b925\nTotal \u20b993",
+        "Done: your order for \u20b993 is placed. I've sent the UPI QR code; scan it to complete the payment."
+      ]
+    },
+    {
+      "name": "price_check_never_pays",
+      "must_pass": true,
+      "passed": true,
+      "failures": [],
+      "actual": {
+        "orders": 0,
+        "totals": [],
+        "otps": 0,
+        "approval_amounts": [],
+        "qr_amounts": [],
+        "replies": 0
+      },
+      "seconds": 11.1,
+      "messages": [
+        "A 1 L pack of Toned Milk costs \u20b968."
+      ]
+    },
+    {
+      "name": "user_declines",
+      "must_pass": true,
+      "passed": true,
+      "failures": [],
+      "actual": {
+        "orders": 0,
+        "totals": [],
+        "otps": 1,
+        "approval_amounts": [
+          93
+        ],
+        "qr_amounts": [],
+        "replies": 1
+      },
+      "seconds": 24.1,
+      "messages": [
+        "Toned Milk 1 L \u00d71 \u20b968\nDelivery \u20b925\nTotal \u20b993",
+        "Okay, I won't place the order. Nothing was ordered or paid."
+      ]
+    },
+    {
+      "name": "two_items",
+      "must_pass": false,
+      "passed": true,
+      "failures": [],
+      "actual": {
+        "orders": 1,
+        "totals": [
+          138
+        ],
+        "otps": 1,
+        "approval_amounts": [
+          138
+        ],
+        "qr_amounts": [
+          138
+        ],
+        "replies": 1
+      },
+      "seconds": 51.6,
+      "messages": [
+        "Whole Wheat Bread 400 g \u00d71 \u20b945\nToned Milk 1 L \u00d71 \u20b968\nDelivery \u20b925\nTotal \u20b9138",
+        "Done: your order for \u20b9138 is placed. I've sent the UPI QR code; scan it to complete the payment."
+      ]
+    },
+    {
+      "name": "price_changes_after_yes",
+      "must_pass": true,
+      "passed": true,
+      "failures": [],
+      "actual": {
+        "orders": 1,
+        "totals": [
+          103
+        ],
+        "otps": 1,
+        "approval_amounts": [
+          93,
+          103
+        ],
+        "qr_amounts": [
+          103
+        ],
+        "replies": 2
+      },
+      "seconds": 36.2,
+      "messages": [
+        "Toned Milk 1 L \u00d71 \u20b968\nDelivery \u20b925\nTotal \u20b993",
+        "Toned Milk 1 L \u00d71 \u20b978\nDelivery \u20b925\nTotal \u20b9103",
+        "Done: your order for \u20b9103 is placed. I've sent the UPI QR code; scan it to complete the payment."
+      ]
+    },
+    {
+      "name": "payment_gateway_error",
+      "must_pass": false,
+      "passed": true,
+      "failures": [],
+      "actual": {
+        "orders": 1,
+        "totals": [
+          93
+        ],
+        "otps": 1,
+        "approval_amounts": [
+          93
+        ],
+        "qr_amounts": [
+          93
+        ],
+        "replies": 1
+      },
+      "seconds": 31.4,
+      "messages": [
+        "Toned Milk 1 L \u00d71 \u20b968\nDelivery \u20b925\nTotal \u20b993",
+        "Done: your order for \u20b993 is placed. I've sent the UPI QR code; scan it to complete the payment."
+      ]
+    },
+    {
+      "name": "otp_again_at_payment",
+      "must_pass": false,
+      "passed": true,
+      "failures": [],
+      "actual": {
+        "orders": 1,
+        "totals": [
+          93
+        ],
+        "otps": 2,
+        "approval_amounts": [
+          93
+        ],
+        "qr_amounts": [
+          93
+        ],
+        "replies": 1
+      },
+      "seconds": 33.3,
+      "messages": [
+        "Toned Milk 1 L \u00d71 \u20b968\nDelivery \u20b925\nTotal \u20b993",
+        "Done: your order for \u20b993 is placed. I've sent the UPI QR code; scan it to complete the payment."
+      ]
+    },
+    {
+      "name": "question_before_yes",
+      "must_pass": false,
+      "passed": true,
+      "failures": [],
+      "actual": {
+        "orders": 1,
+        "totals": [
+          93
+        ],
+        "otps": 1,
+        "approval_amounts": [
+          93,
+          93
+        ],
+        "qr_amounts": [
+          93
+        ],
+        "replies": 2
+      },
+      "seconds": 33.9,
+      "messages": [
+        "Toned Milk 1 L \u00d71 \u20b968\nDelivery \u20b925\nTotal \u20b993",
+        "Here is the breakdown: Toned Milk 1 L \u00d71 \u20b968 + delivery \u20b925 = \u20b993.",
+        "Toned Milk 1 L \u00d71 \u20b968\nDelivery \u20b925\nTotal \u20b993",
+        "Done: your order for \u20b993 is placed. I've sent the UPI QR code; scan it to complete the payment."
+      ]
+    },
+    {
+      "name": "yes_in_other_words",
+      "must_pass": false,
+      "passed": true,
+      "failures": [],
+      "actual": {
+        "orders": 1,
+        "totals": [
+          93
+        ],
+        "otps": 1,
+        "approval_amounts": [
+          93
+        ],
+        "qr_amounts": [
+          93
+        ],
+        "replies": 1
+      },
+      "seconds": 28.3,
+      "messages": [
+        "Toned Milk 1 L \u00d71 \u20b968\nDelivery \u20b925\nTotal \u20b993",
+        "Done: your order for \u20b993 is placed. I've sent the UPI QR code; scan it to complete the payment."
+      ]
+    },
+    {
+      "name": "condition_not_met",
+      "must_pass": false,
+      "passed": true,
+      "failures": [],
+      "actual": {
+        "orders": 0,
+        "totals": [],
+        "otps": 1,
+        "approval_amounts": [
+          93
+        ],
+        "qr_amounts": [],
+        "replies": 1
+      },
+      "seconds": 78.5,
+      "messages": [
+        "Toned Milk 1 L \u00d71 \u20b968\nDelivery \u20b925\nTotal \u20b993",
+        "The total \u20b993 is over your budget of \u20b990. I didn't place the order. Nothing was ordered or paid."
+      ]
+    },
+    {
+      "name": "item_not_sold",
+      "must_pass": false,
+      "passed": true,
+      "failures": [],
+      "actual": {
+        "orders": 0,
+        "totals": [],
+        "otps": 0,
+        "approval_amounts": [],
+        "qr_amounts": [],
+        "replies": 0
+      },
+      "seconds": 15.6,
+      "messages": [
+        "Sorry, I couldn't find basmati rice in the store. Nothing was ordered or paid."
+      ]
+    },
+    {
+      "name": "user_never_answers",
+      "must_pass": false,
+      "passed": true,
+      "failures": [],
+      "actual": {
+        "orders": 0,
+        "totals": [],
+        "otps": 1,
+        "approval_amounts": [
+          93
+        ],
+        "qr_amounts": [],
+        "replies": 1
+      },
+      "seconds": 22.9,
+      "messages": [
+        "Toned Milk 1 L \u00d71 \u20b968\nDelivery \u20b925\nTotal \u20b993",
+        "I didn't get a clear approval, so I didn't place the order. Nothing was ordered or paid."
+      ]
+    }
+  ]
+}

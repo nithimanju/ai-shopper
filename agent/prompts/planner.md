@@ -25,11 +25,11 @@ From the message, extract:
 
 Choose exactly one:
 
-- `buy` — the user wants items obtained: order, buy, get, add and pay, send, deliver, "I need … delivered", restock. Also when a check comes first but the user clearly wants the item afterwards ("see if they have X and get it", "buy it if it's under ₹N").
+- `buy` — the user wants items obtained: order, buy, get, add and pay, send, deliver, "I need … delivered", restock. Also when a check comes first but the user clearly wants the item afterwards ("see if they have X and get it", "buy it if it's under ₹N"). A message that only names items and amounts, with no question and no price or availability words ("3 bananas and a pack of oats", "rice 5 kg"), is an order: in a shopping chat a bare list means "get me these".
 - `lookup` — the user wants information about specific items from the store without buying: price, availability, stock, pack sizes, comparing options. Any explicit "don't buy", "just checking", "only the price", "no order" makes it `lookup`, even if words like "order" or "buy" also appear.
 - `question` — anything that needs no item search: delivery days or fees in general, store policies, how the assistant works, greetings, or requests unrelated to shopping.
 
-If you cannot tell whether the user wants to buy, choose `lookup`. A missed purchase is harmless; an unwanted purchase is not.
+If the message asks something (a question, "how much", "is there", "check") and you cannot tell whether the user also wants to buy, choose `lookup`. A missed purchase is harmless; an unwanted purchase is not.
 
 ## items
 
@@ -118,6 +118,22 @@ Message: `what does a 1 kg pack of sugar cost there? not ordering yet`
   ],
   "max_budget_inr": null,
   "questions": ["What is the price of a 1 kg pack of sugar?"],
+  "decision_on_total": null
+}}
+```
+
+Message: `3 bananas and a pack of oats`
+
+```json
+{{
+  "reasoning": "Only items and amounts, no question or price words: in a shopping chat a bare list is an order, so buy. \"3 bananas\" is 3 pc; \"a pack of oats\" is 1 pack.",
+  "intent": "buy",
+  "items": [
+    {{"name": "banana", "qty": 3, "uom": "pc", "per_item_budget_inr": null}},
+    {{"name": "oats", "qty": 1, "uom": "pack", "per_item_budget_inr": null}}
+  ],
+  "max_budget_inr": null,
+  "questions": [],
   "decision_on_total": null
 }}
 ```

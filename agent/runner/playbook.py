@@ -25,6 +25,7 @@ class Section:
     has: tuple[str, ...]
     intents: tuple[str, ...]
     body: str
+    leaves: tuple[str, ...] = ()  # element names that take you to another page (a queue stops after them)
 
     def matches(self, obs: Observation, intent: str) -> bool:
         if intent not in self.intents:
@@ -42,7 +43,7 @@ def sections() -> tuple[Section, ...]:
     parts = _HEADER.split(text)[1:]
     out = []
     for name, chunk in zip(parts[::2], parts[1::2], strict=True):
-        meta: dict[str, tuple[str, ...]] = {"path": ("*",), "has": (), "intents": ()}
+        meta: dict[str, tuple[str, ...]] = {"path": ("*",), "has": (), "intents": (), "leaves": ()}
         body = []
         for line in chunk.strip().splitlines():
             key, _, value = line.partition(":")
@@ -50,7 +51,8 @@ def sections() -> tuple[Section, ...]:
                 meta[key] = tuple(v.strip() for v in value.split(",") if v.strip())
             elif line.strip() or body:
                 body.append(line)
-        out.append(Section(name.strip(), meta["path"], meta["has"], meta["intents"], "\n".join(body).strip()))
+        out.append(Section(name.strip(), meta["path"], meta["has"], meta["intents"], "\n".join(body).strip(),
+                           meta["leaves"]))
     return tuple(out)
 
 
@@ -69,3 +71,9 @@ def contents(intent: str) -> str:
 
 def render(chosen: list[Section]) -> str:
     return "\n\n".join(f"### {s.name}\n{s.body}" for s in chosen)
+
+
+def leaves_page(obs: Observation, intent: str, element_name: str) -> bool:
+    """True when the playbook says clicking this element takes you to another page (a queue stops there)."""
+    name = element_name.lower()
+    return any(name.startswith(leave.lower()) for s in select(obs, intent) for leave in s.leaves)
