@@ -20,6 +20,21 @@ python -m shop.app & SHOPPER_HEADLESS=0 python -m agent.main   # demo: you play 
 - In the demo, read the OTP from http://127.0.0.1:5050/mock/sms (the eval's fake user does this for you).
 - **Cost of one eval run:** about **$0.48** with Claude Sonnet 5.5 as the runner (default), about **$0.04** with Haiku 5.5 as the runner. Measured from `runs/*/llm.jsonl` at list prices.
 
+## Measured results (12 public scenarios, same code)
+
+`SHOPPER_MAX_ACTIONS_PER_STEP` lets the runner queue several actions for one page in one model reply (ARCHITECTURE §9.6). On by default (4).
+
+| Run | Pass | Runner calls | Wall time | Cost |
+|---|---|---|---|---|
+| Claude Sonnet runner, queuing off | 12/12 | 131 | 386 s | $0.51 |
+| Claude Sonnet runner, queuing on (default) | 12/12 | 100 (−24 %) | 328 s (−15 %) | $0.43 (−16 %) |
+| Gemini 3.1 Flash-Lite, queuing off | 12/12 | 132 | 330 s | — |
+| Gemini 3.1 Flash-Lite, queuing on | 12/12 | 110 (−17 %) | 372 s (+13 %)* | — |
+
+\* Fewer model calls but more wall time: most likely Gemini network latency varying between runs (one run each), not the queuing itself — not confirmed.
+
+Cost is from `runs/*/llm.jsonl` at list prices (no Gemini price table). Details: [docs/DECISIONS.md](docs/DECISIONS.md) D-43.
+
 ## How it works
 
 ```
@@ -52,6 +67,7 @@ All settings are environment variables (or `.env`), read only by `agent/settings
 | `SHOPPER_CHECKPOINTER` | `memory` | `sqlite` saves every step; calling `run()` again with the same message resumes after a crash |
 | `SHOPPER_TRACING` | `off` | `phoenix` (local: `docker compose up -d phoenix`, UI at http://localhost:6006) or `langsmith` |
 | `SHOPPER_MAX_RUNNER_STEPS`, `SHOPPER_MAX_OTPS`, `SHOPPER_MAX_PAY_ATTEMPTS`, `SHOPPER_WALL_CLOCK_S` | 40, 3, 4, 480 | Run limits |
+| `SHOPPER_MAX_ACTIONS_PER_STEP` | `4` | Actions the runner may queue for one page in one reply; `1` = one model call per action (ARCHITECTURE §9.6) |
 
 ## Layout
 

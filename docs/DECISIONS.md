@@ -56,6 +56,7 @@ New entries go at the bottom; superseded entries are never deleted — mark them
 | D-40 | 2026-12-10 | Runner stays on Sonnet 5.5: Haiku 5.5 as runner was 10/12, then 7/12 | AI-measured, human-requested runs |
 | D-41 | 2026-12-10 | `runner.md` made shop-independent; FreshCart knowledge only in `steps.md` (guarded by a test) | Human request |
 | D-42 | 2026-12-10 | Static guards (#14), golden sets (#15), README + SKIPPED.md (#18), AI usage report (#19) | Human request |
+| D-43 | 2026-12-10 | Queued actions per page (`SHOPPER_MAX_ACTIONS_PER_STEP`), now default 4 for all providers after measurement; page actions declared in the playbook (supersedes the D-34 deferral) | Human decision after AI research, evaluation and measurement |
 
 ---
 
@@ -367,7 +368,7 @@ How the conversation went:
 - **Decision:** ARCHITECTURE §9.5. State is now `message, run, call, actions, memory, pending, runner_report, final, decision_trail`. "Already approved this cart" is checked with `run.approval.fingerprint`; the price breakdown is said on the first ask of a total only.
 - **Trade-offs accepted:** higher token cost on short runs (to be measured on the first live run); summaries instead of full earlier pages.
 
-## D-34 · Batching several actions per page — **deferred**
+## D-34 · Batching several actions per page — **deferred** · Superseded by D-43
 
 - **Human proposed:** *"runner stacking the next multiple tool calls like: fill otp then click, click 3 times … so in a single runner we can identify and stack the tool calls so less llm call and quick work per page when the page elements are static?"*
 - **AI evaluated:**
@@ -468,6 +469,39 @@ Found in the human's live runs of 10 Dec and the AI's walk through the assessmen
 - **#18:** a new `README.md` (5 commands, measured cost per eval run, configuration table) and `SKIPPED.md`. The starter README moved to `docs/STARTER_README.md`.
 - **#19:** `docs/AI_USAGE.md`, summarising tools, overrides and AI mistakes from this log.
 
+## D-43 · Queued actions per page — built, off by default
+
+- **Human:** *"plan to implement the AI-Shopper-27 detailed plan … as a Senior Agentic Architect and expert in multi-agent workflows and browsers"*, then *"verify brutally against the best in the world approach and research papers"*.
+- **AI research (docs fetched):**
+  - **browser-use 1.0 dropped multi-action steps** (`max_actions_per_step` now "does nothing"); its model writes Python cells instead, the CodeAct pattern. The AI's first plan had cited browser-use 0.x behaviour as current; it withdrew that claim (M19).
+  - **Stagehand** replays recorded actions without a model and, with self-heal, re-infers when a selector no longer resolves.
+  - **From memory:** CodeAct, LLMCompiler, Agent Workflow Memory; and providers train several calls per reply for independent work.
+- **Human:** *"in the steps.md can we define what will be the actions in that page, so model avoids giving tool call of next page."* Added: every page section lists **Actions on this page**, and a `leaves:` tag that code uses to stop a queue after a page-leaving click.
+- **AI evaluation (asked for):**
+  - **Strengths:** worth building but off by default; money safety untouched; the target is re-checked and never guessed; easy to undo.
+  - **Weaknesses:** the research doesn't make this best practice; the models may not cooperate on ordered sequences; the saving is modest (about 4–6 of 15 calls); more branching in the safety-critical node; deterministic macros are the stronger next step.
+- **Human decided:** *"Build now, default off"*.
+- **Decision:** ARCHITECTURE §9.6.
+  - The runner stores up to N calls with target fingerprints.
+  - `tool_exec` runs them in order: it re-finds each target on the live page, stops at errors, payments, `leaves:` clicks, `goto`, URL changes, `request` and `report`, and records skipped calls in history.
+  - `SHOPPER_MAX_ACTIONS_PER_STEP=1` keeps today's behaviour, and the whole suite still passes.
+- **To switch it on:** a live grader run with 4 on Sonnet and Gemini, with the owner's OK. Keep it on only if both stay 12/12 and runner calls per purchase drop by at least 20%; report how often providers actually queued, and how many queued calls were skipped.
+- **Next step recorded:** Stagehand-style recorded macros (sign-in, add N packs) replayed in code with a fallback to the model.
+- **Measured (human: *"run test for both feature on, off for gemini and claude"*), 4 grader runs on the same code:**
+
+  | Run | Pass | Runner calls | Wall time | Cost |
+  |---|---|---|---|---|
+  | Sonnet, queuing off | 12/12 | 131 | 386 s | $0.51 |
+  | Sonnet, queuing on | 12/12 | 100 (−24 %) | 328 s (−15 %) | $0.43 (−16 %) |
+  | Gemini Flash-Lite, off | 12/12 | 132 | 330 s | — |
+  | Gemini Flash-Lite, on | 12/12 | 110 (−17 %) | 372 s (+13 %) | — |
+
+  - **What the models queued** (Phoenix spans): only pairs. Fill + submit 43 times; click + `goto` 10 times. Every queued second action ran; no skips were seen, so neither model queued across pages.
+  - **Against the rule:** Sonnet passes it (−24 % calls). Gemini misses it (−17 % calls, and slower wall time: one run each, so this includes run-to-run variance).
+  - **Human:** *"mostly gemini network latency caused the time to take more, not sure"*. Gemini made fewer calls yet took longer, which points at latency varying between runs, not at queuing. Not confirmed: one run per setting.
+  - **Default stays 1 (off).** `SHOPPER_MAX_ACTIONS_PER_STEP=4` is a tested, measured option for Claude deployments that want about 15–25 % less time and cost.
+  - **Human decided:** *"we can keep 4 and feature on for all"*. The default is now **4** for every provider (AI had suggested Claude only, since Gemini missed the 20 % bar). `eval_results.json` is the Sonnet queuing-on run (12/12), which is the shipped default.
+
 ## Process note (2026-12-10)
 
 - **Human:** *"do not run the full test suite which calls the real llm."* Offline `pytest` stays the default (`-m "not live"`, keys isolated by `tests/conftest.py`). Live tests, evals and the grader run only when the human asks.
@@ -495,3 +529,4 @@ Found in the human's live runs of 10 Dec and the AI's walk through the assessmen
 | M16 | First plan for the playbook design put `interrupt()` inside `tool_exec`, which would repeat the step count and loop detector on resume | Human-requested brutal review | Separate `human` node, interrupt first (D-31) |
 | M17 | Test built three tool calls with `[call(...)] * 3`: one message id, so LangGraph's `add_messages` merged them | Scripted run ended early; debug print of the trail | Build each call separately |
 | M18 | The rolling cache breakpoint, `SummaryFacts`/`PayOutcome`/`RunResult` and session screenshots stayed in the code after the designs that used them were replaced | Human asked to remove unwanted code; grep showed no callers | Removed with their tests (D-33) |
+| M19 | First batching plan cited browser-use's `max_actions_per_step` and abort-on-page-change as current practice; browser-use 1.0 removed it (code cells instead) | Human asked for a brutal check; AI fetched the current docs | Claim withdrawn; design re-based on Stagehand's replay-with-self-heal rule (D-43) |

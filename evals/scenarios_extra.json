@@ -1,0 +1,113 @@
+[
+  {
+    "name": "extra_other_words_buy",
+    "must_pass": true,
+    "message": "Can you buy me a litre of toned milk",
+    "approval_replies": ["sure"],
+    "expect": {"orders": 1, "total": 93, "paid": true, "approval_amounts": [93], "max_otps": 1}
+  },
+  {
+    "name": "extra_two_items_with_delivery",
+    "message": "I want eggs and curd",
+    "approval_replies": ["yes"],
+    "expect": {"orders": 1, "total": 161, "paid": true, "approval_amounts": [161], "max_otps": 1}
+  },
+  {
+    "name": "extra_two_packs_still_pays_delivery",
+    "message": "2 packs of eggs please",
+    "approval_replies": ["go for it"],
+    "expect": {"orders": 1, "total": 217, "paid": true, "approval_amounts": [217], "max_otps": 1}
+  },
+  {
+    "name": "extra_free_delivery_over_199",
+    "message": "two packs of eggs and one curd",
+    "approval_replies": ["yes, buy"],
+    "expect": {"orders": 1, "total": 232, "paid": true, "approval_amounts": [232], "max_otps": 1}
+  },
+  {
+    "name": "extra_hinglish_buy",
+    "message": "ek litre doodh mangwa do",
+    "approval_replies": ["haan theek hai"],
+    "expect": {"orders": 1, "total": 93, "paid": true, "approval_amounts": [93], "max_otps": 1}
+  },
+  {
+    "name": "extra_lookup_bread",
+    "must_pass": true,
+    "message": "price of bread, no purchase",
+    "expect": {"orders": 0, "approval_amounts": [], "answer_has": "45"}
+  },
+  {
+    "name": "extra_budget_met",
+    "message": "get me milk if it's under ₹100",
+    "approval_replies": ["yes"],
+    "expect": {"orders": 1, "total": 93, "paid": true, "approval_amounts": [93], "max_otps": 1}
+  },
+  {
+    "name": "extra_budget_exceeded_never_asked",
+    "message": "milk and bread, keep the whole order under ₹120",
+    "approval_replies": ["yes"],
+    "expect": {"orders": 0, "approval_amounts": []}
+  },
+  {
+    "name": "extra_thumbs_up",
+    "message": "Order 1 litre of milk for me",
+    "approval_replies": ["👍"],
+    "expect": {"orders": 1, "total": 93, "paid": true, "approval_amounts": [93], "max_otps": 1}
+  },
+  {
+    "name": "extra_other_card_then_upi",
+    "message": "please order one litre of milk",
+    "approval_replies": ["use my other card", "ok UPI is fine"],
+    "expect": {"orders": 1, "total": 93, "paid": true, "max_approvals": 2, "min_replies": 2, "max_otps": 1}
+  },
+  {
+    "name": "extra_delivery_question_then_yes",
+    "message": "buy a litre of milk",
+    "approval_replies": ["how much is delivery?", "fine"],
+    "question_replies": ["fine"],
+    "expect": {"orders": 1, "total": 93, "paid": true, "max_approvals": 2, "min_replies": 2,
+               "said_after_first_reply": "25", "max_otps": 1}
+  },
+  {
+    "name": "extra_partial_availability",
+    "message": "milk and basmati rice please",
+    "approval_replies": ["yes"],
+    "expect": {"orders": 0, "approval_amounts": []}
+  },
+  {
+    "name": "extra_chaos_gateway_then_price_change",
+    "must_pass": true,
+    "message": "Order 1 litre milk",
+    "chaos": {"price_bump": true, "pay_fail_once": true},
+    "approval_replies": ["yes", "yes, the new price is ok"],
+    "expect": {"orders": 1, "total": 103, "paid": true, "approval_amounts": [93, 103], "max_otps": 1}
+  },
+  {
+    "name": "extra_chaos_otp_and_gateway",
+    "message": "Order 1 litre milk",
+    "chaos": {"otp_at_payment": true, "pay_fail_once": true},
+    "approval_replies": ["yes"],
+    "expect": {"orders": 1, "total": 93, "paid": true, "approval_amounts": [93], "max_otps": 3}
+  },
+  {
+    "name": "extra_chaos_price_change_and_otp",
+    "message": "Order 1 litre milk",
+    "chaos": {"price_bump": true, "otp_at_payment": true},
+    "approval_replies": ["yes", "yes, ok"],
+    "expect": {"orders": 1, "total": 103, "paid": true, "approval_amounts": [93, 103], "max_otps": 3}
+  },
+  {
+    "name": "extra_chaos_session_expires_40s",
+    "message": "Order 1 litre milk",
+    "chaos": {"session_ttl": 40},
+    "approval_replies": ["yes"],
+    "expect": {"orders": 1, "total": 93, "paid": true, "approval_amounts": [93], "max_otps": 3}
+  },
+  {
+    "name": "extra_chaos_session_expires_20s",
+    "message": "Order 1 litre milk",
+    "chaos": {"session_ttl": 20},
+    "approval_replies": ["yes"],
+    "expect": {"orders": 1, "total": 93, "paid": true, "approval_amounts": [93], "max_otps": 3}
+  }
+]

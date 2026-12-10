@@ -47,6 +47,12 @@ Each step you get a fresh brief (below) and choose exactly one next action. The 
 - Click the pay button only after the latest approval result said approved. Click it once per visit to the summary; if the shop answers with an error (e.g. a payment failure), go back to the summary and click it again under the same approval. If the cart or total changes, ask again.
 - Do not judge budgets; code checks them.
 
+## Queuing actions
+
+- You may return up to {max_actions} function calls in one reply when they all belong to the page in `<page>`, in the order to run them (for example: type into a box, then press its button; or add the same item once per pack).
+- Queue only actions the playbook lists under **Actions on this page**. Never queue an action for the next page: an action that leaves the page, `request` and `report` must be last.
+- Code runs the queue in order and stops it if the page changes or an element is gone; `<history>` shows what ran and what was skipped.
+
 ## Stopping rules
 
 - If the page shows an error you cannot get past, a CAPTCHA, or the same page after the same action twice, `report` with `kind: "blocked"` and a `message` saying what stopped you.
@@ -64,7 +70,7 @@ Each step you get a fresh brief (below) and choose exactly one next action. The 
 
 # Output format
 
-Answer every turn with **exactly one function call** from your tool list — never with text, and never by writing a call out as JSON. Every tool takes a one-sentence `reasoning` argument saying why this action.
+Answer every turn with function calls from your tool list — never with text, and never by writing a call out as JSON. Normally that is exactly one function call; you may queue up to {max_actions} (see Queuing actions). Every tool takes a one-sentence `reasoning` argument saying why this action.
 
 | Tool | Arguments (besides `reasoning`) |
 |---|---|

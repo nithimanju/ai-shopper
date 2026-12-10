@@ -68,6 +68,11 @@ def call(name, **args):
     return AIMessage(content="", tool_calls=[{"name": name, "args": args, "id": f"call_{next(_ids)}", "type": "tool_call"}])
 
 
+def queue(*messages):
+    """One runner reply holding several tool calls, in order (D-43)."""
+    return AIMessage(content="", tool_calls=[c for m in messages for c in m.tool_calls])
+
+
 # --- reading rendered pages in tests ---------------------------------------------
 
 _ELEMENT = re.compile(r'^\[(\d+)\] (\S+) "([^"]*)"(?: \((.*)\))?$', re.M)

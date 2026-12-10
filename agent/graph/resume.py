@@ -56,7 +56,7 @@ def resume_update(saved: dict[str, Any]) -> dict[str, Any]:
     if any(not a.refused for a in run.payment.attempts) and not run.payment.qr_sent:
         report = RunnerReport(kind="blocked", reasoning="Restarted after a payment request was sent.",
                               answer=PAID_BEFORE_CRASH)
-        return {"runner_report": report.model_dump(), "pending": None, "call": None,
+        return {"runner_report": report.model_dump(), "pending": None, "calls": [],
                 "decision_trail": [{**trail, "decision": "stop: payment may exist"}]}
-    return {"pending": None, "call": None, "decision_trail": [trail],
+    return {"pending": None, "calls": [], "decision_trail": [trail],
             "memory": [MemoryItem(kind="restart", text=RESTARTED).model_dump()]}

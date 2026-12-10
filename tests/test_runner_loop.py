@@ -51,7 +51,7 @@ def test_lookup_cannot_use_purchase_tools_and_bad_calls_are_corrected(shop):
 def test_two_tool_calls_run_only_the_first(shop):
     double = call("goto", path="/cart")
     double.tool_calls.append({**call("goto", path="/").tool_calls[0]})
-    state, _, report, _, _ = go(shop, plan=MILK_LOOKUP,
+    state, _, report, _, _ = go(shop, plan=MILK_LOOKUP, config=Config.model_validate({"SHOPPER_MAX_ACTIONS_PER_STEP": "1"}),
                                 navigator=[double, call("report", kind="answered", message="₹68.")])
     assert "only the first of several tool calls ran" in results(state)[0] and report.kind == "answered"
 

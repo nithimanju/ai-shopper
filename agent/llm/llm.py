@@ -247,10 +247,10 @@ def _structured_builder(schema: type[Schema]) -> Callable[[Provider, BaseChatMod
     return build
 
 
-def _tools_builder(tools: Sequence[Any]) -> Callable[[Provider, BaseChatModel], Any]:
+def _tools_builder(tools: Sequence[Any], many: bool = False) -> Callable[[Provider, BaseChatModel], Any]:
     def build(provider: Provider, model: BaseChatModel):
         if provider == "anthropic":
-            bound = model.bind_tools(list(tools), parallel_tool_calls=False)
+            bound = model.bind_tools(list(tools), parallel_tool_calls=many)  # several calls = a queue (D-43)
         elif provider == "google":
             # Gemini otherwise may write the call as JSON text (seen with flash-lite); force a function call.
             # Not on Claude: forced tool_choice is rejected with thinking on Claude 5.5 models (D-24).
@@ -300,8 +300,8 @@ class Models:
         return _Chain(self, role, _structured_builder(schema))
 
     def navigator(self, tools: Sequence[Any]) -> _Chain:
-        """`.invoke(messages, config) -> AIMessage` with at most one tool call. Pass tools in a fixed order."""
-        return _Chain(self, "navigator", _tools_builder(tools))
+        """`.invoke(messages, config) -> AIMessage` with up to `max_actions_per_step` tool calls. Fixed tool order."""
+        return _Chain(self, "navigator", _tools_builder(tools, many=self.config.max_actions_per_step > 1))
 
 
 # ---------------------------------------------------------------------------
